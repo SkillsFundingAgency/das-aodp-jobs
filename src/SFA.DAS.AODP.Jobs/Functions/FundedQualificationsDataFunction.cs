@@ -33,7 +33,7 @@ namespace SFA.DAS.AODP.Functions
 
         [Function("ApprovedQualificationsDataFunction")]
         public async Task<IActionResult> Run(
-            [HttpTrigger(AuthorizationLevel.Function, "get", "post", Route = "api/approvedQualificationsImport/{username}")] HttpRequestData req, string username = "")
+    [HttpTrigger(AuthorizationLevel.Function, "get", "post", Route = "api/approvedQualificationsImport/{username}")] HttpRequestData req, string username = "")
         {
             _logger.LogInformation($"[{nameof(FundedQualificationsDataFunction)}] -> Reading Configuration");
             var jobControl = await _jobConfigurationService.ReadFundedJobConfiguration();
@@ -67,6 +67,9 @@ namespace SFA.DAS.AODP.Functions
                 var totalRecords = 0;
                 var totalArchivedRecords = 0;
 
+                // Files used by this run, moved to imported/ once the run completes successfully
+                var importedFiles = new List<FileRecord>();
+
                 var tablesCleared = false;
                 if (jobControl.ImportFundedCsv)
                 {
@@ -85,6 +88,10 @@ namespace SFA.DAS.AODP.Functions
                         return new OkObjectResult("File not ready — retrying");
                     }
 
+                    if (fundedFileResult.File != null)
+                    {
+                        importedFiles.Add(fundedFileResult.File);
+                    }
 
                     await using var fundedStream = fundedFileResult.Stream!;
 
@@ -128,6 +135,10 @@ namespace SFA.DAS.AODP.Functions
                         return new OkObjectResult("File not ready — retrying");
                     }
 
+                    if (archivedFileResult.File != null)
+                    {
+                        importedFiles.Add(archivedFileResult.File);
+                    }
 
                     await using var archivedStream = archivedFileResult.Stream!;
 
@@ -160,6 +171,14 @@ namespace SFA.DAS.AODP.Functions
                 }
 
                 await _jobConfigurationService.UpdateJobRun(username, jobControl.JobId, jobControl.JobRunId, totalProcessedRecords, JobStatus.Completed);
+
+                // Import succeeded: move the files so they can't be re-imported. A failed move doesn't
+                // undo the import — the data is already written — so it's logged, not treated as a job error.
+                var filesMoved = await _fileProcessingService.MoveFundedFilesToImportedAsync(importedFiles, req.FunctionContext.CancellationToken);
+                if (!filesMoved)
+                {
+                    _logger.LogError($"[{nameof(FundedQualificationsDataFunction)}] -> Import completed but the funded import files could not be moved to imported/. They may be re-imported until moved.");
+                }
 
                 var msg = $"[{nameof(FundedQualificationsDataFunction)}] -> {totalRecords} approved qualifications imported, {totalArchivedRecords} archived qualifications imported";
                 _logger.LogInformation(msg);

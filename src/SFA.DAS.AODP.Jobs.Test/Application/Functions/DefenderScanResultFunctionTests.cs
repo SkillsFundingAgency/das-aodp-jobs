@@ -2,6 +2,7 @@
 using Azure.Messaging.EventGrid;
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
+using SFA.DAS.AODP.Common.Storage;
 using SFA.DAS.AODP.Data.Entities.Files;
 using SFA.DAS.AODP.Data.Repositories.Jobs;
 using SFA.DAS.AODP.Infrastructure.Services;
@@ -241,6 +242,60 @@ public class DefenderScanResultFunctionTests
         Assert.Equal(MalwareScanStatus.Clean, file.ScanResult);
         _fileRepository.Verify(r => r.GetByPathAsync("container", "file.csv"), Times.Exactly(3));
         _delayService.Verify(d => d.DelayAsync(It.IsAny<TimeSpan>(), default), Times.Exactly(2));
+        _fileRepository.Verify(r => r.UpdateAsync(file), Times.Once);
+    }
+
+    [Fact]
+    public async Task Run_ShouldIgnore_WhenBlobIsUnderFundingImportedFolder()
+    {
+        var evt = new EventGridEvent(
+            "subject",
+            "type",
+            "1.0",
+            BinaryData.FromObjectAsJson(new DefenderScanEvent
+            {
+                BlobUri = $"https://storage/{BlobStoragePaths.ContainerFundingImport}/{BlobStoragePaths.FolderFundingImported}/approved.20261130-1415.csv",
+                ScanResultType = "No threats found"
+            })
+        );
+
+        await _function.Run(evt);
+
+        _blobServiceClient.Verify(s => s.GetBlobContainerClient(It.IsAny<string>()), Times.Never);
+        _fileRepository.Verify(r => r.GetByPathAsync(It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+        _fileRepository.Verify(r => r.UpdateAsync(It.IsAny<FileRecord>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Run_ShouldProcess_WhenImportedFolderIsInADifferentContainer()
+    {
+        var file = new FileRecord
+        {
+            BlobContainer = "container",
+            BlobPath = "imported/file.csv"
+        };
+
+        var evt = new EventGridEvent(
+            "subject",
+            "type",
+            "1.0",
+            BinaryData.FromObjectAsJson(new DefenderScanEvent
+            {
+                BlobUri = "https://storage/container/imported/file.csv",
+                ScanResultType = "No threats found"
+            })
+        );
+
+        _fileRepository
+            .Setup(r => r.GetByPathAsync("container", "imported/file.csv"))
+            .ReturnsAsync(file);
+
+        SetupBlobExists("container", "imported/file.csv", out var blobClient, out _);
+        SetupBlobProperties(blobClient, eTag: null);
+
+        await _function.Run(evt);
+
+        Assert.Equal(MalwareScanStatus.Clean, file.ScanResult);
         _fileRepository.Verify(r => r.UpdateAsync(file), Times.Once);
     }
 

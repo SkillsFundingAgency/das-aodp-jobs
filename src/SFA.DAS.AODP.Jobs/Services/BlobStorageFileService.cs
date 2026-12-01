@@ -1,4 +1,5 @@
 using Azure.Storage.Blobs;
+using Azure.Storage.Blobs.Models;
 using SFA.DAS.AODP.Infrastructure.Services;
 using SFA.DAS.AODP.Jobs.Interfaces;
 
@@ -64,5 +65,56 @@ public sealed class BlobStorageFileService : IBlobStorageFileService
 
         throw new InvalidOperationException(
             $"Failed to download file from storage. Path: {container}/{blobPath}");
+    }
+
+    public async Task CopyFileAsync(
+        string container,
+        string sourcePath,
+        string destinationPath,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(container))
+            throw new ArgumentException("Container name must be provided.", nameof(container));
+
+        if (string.IsNullOrWhiteSpace(sourcePath))
+            throw new ArgumentException("Source path must be provided.", nameof(sourcePath));
+
+        if (string.IsNullOrWhiteSpace(destinationPath))
+            throw new ArgumentException("Destination path must be provided.", nameof(destinationPath));
+
+        var containerClient = _blobServiceClient.GetBlobContainerClient(container);
+        var source = containerClient.GetBlobClient(sourcePath);
+        var destination = containerClient.GetBlobClient(destinationPath);
+
+        var copyOperation = await destination.StartCopyFromUriAsync(source.Uri, new BlobCopyFromUriOptions(), cancellationToken);
+        await copyOperation.WaitForCompletionAsync(cancellationToken);
+
+        var properties = await destination.GetPropertiesAsync(cancellationToken: cancellationToken);
+
+        if (properties.Value.CopyStatus != CopyStatus.Success)
+        {
+            throw new InvalidOperationException(
+                $"Copy of {container}/{sourcePath} to {destinationPath} did not complete. " +
+                $"Status: {properties.Value.CopyStatus}, {properties.Value.CopyStatusDescription}");
+        }
+    }
+
+    public async Task<bool> DeleteFileAsync(
+        string container,
+        string blobPath,
+    CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(container))
+            throw new ArgumentException("Container name must be provided.", nameof(container));
+
+        if (string.IsNullOrWhiteSpace(blobPath))
+            throw new ArgumentException("Blob path must be provided.", nameof(blobPath));
+
+        var blobClient = _blobServiceClient
+            .GetBlobContainerClient(container)
+            .GetBlobClient(blobPath);
+
+        var response = await blobClient.DeleteIfExistsAsync(cancellationToken: cancellationToken);
+        return response.Value;
     }
 }

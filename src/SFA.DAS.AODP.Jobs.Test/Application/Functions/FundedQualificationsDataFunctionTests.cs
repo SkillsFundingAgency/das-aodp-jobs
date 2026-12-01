@@ -1,9 +1,9 @@
 ﻿using AutoFixture;
+using SFA.DAS.AODP.Data.Entities.Files;
 using SFA.DAS.AODP.Functions;
 using SFA.DAS.AODP.Infrastructure.Interfaces;
 using SFA.DAS.AODP.Jobs.Services.CSV;
 using SFA.DAS.AODP.Jobs.Test.Mocks;
-using SFA.DAS.AODP.Models.Config;
 using SFA.DAS.AODP.Models.Qualification;
 using static SFA.DAS.AODP.Infrastructure.Repositories.QualificationVersionRepository;
 
@@ -485,6 +485,153 @@ namespace SFA.DAS.AODP.Jobs.Test.Application.Functions
             Assert.IsType<OkObjectResult>(response);
             _fundedQualificationWriter.Verify(s => s.WriteQualifications(fundedImport), Times.Once);
         }
+
+        [Fact]
+        public async Task Run_ShouldMoveBothFiles_WhenImportSucceeds()
+        {
+            var approvedRecord = FundingRecord(FileCategory.ApprovedFunding, ApprovedBlobName);
+            var archivedRecord = FundingRecord(FileCategory.ArchivedFunding, ArchivedBlobName);
+            SetupSuccessfulImport(approvedRecord, archivedRecord);
+
+            var response = await _function.Run(new MockHttpRequestData(_functionContext), "user");
+
+            Assert.IsType<OkObjectResult>(response);
+            _fileProcessingService.Verify(s => s.MoveFundedFilesToImportedAsync(
+                It.Is<IReadOnlyCollection<FileRecord>>(f => f.Count == 2 && f.Contains(approvedRecord) && f.Contains(archivedRecord)),
+                It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        [Fact]
+        public async Task Run_ShouldMoveOnlyEnabledFile_WhenOnlyFundedCsvEnabled()
+        {
+            _control.ImportArchivedCsv = false;
+            var approvedRecord = FundingRecord(FileCategory.ApprovedFunding, ApprovedBlobName);
+            var archivedRecord = FundingRecord(FileCategory.ArchivedFunding, ArchivedBlobName);
+            SetupSuccessfulImport(approvedRecord, archivedRecord);
+
+            var response = await _function.Run(new MockHttpRequestData(_functionContext), "user");
+
+            Assert.IsType<OkObjectResult>(response);
+            _fileProcessingService.Verify(s => s.MoveFundedFilesToImportedAsync(
+                It.Is<IReadOnlyCollection<FileRecord>>(f => f.Count == 1 && f.Contains(approvedRecord)),
+                It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        [Fact]
+        public async Task Run_ShouldStillReturnOk_WhenFileMoveFails()
+        {
+            var approvedRecord = FundingRecord(FileCategory.ApprovedFunding, ApprovedBlobName);
+            var archivedRecord = FundingRecord(FileCategory.ArchivedFunding, ArchivedBlobName);
+            SetupSuccessfulImport(approvedRecord, archivedRecord);
+
+            _fileProcessingService
+                .Setup(s => s.MoveFundedFilesToImportedAsync(It.IsAny<IReadOnlyCollection<FileRecord>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(false);
+
+            var response = await _function.Run(new MockHttpRequestData(_functionContext), "user");
+
+            Assert.IsType<OkObjectResult>(response);
+            _jobConfigurationService.Verify(s => s.UpdateJobRun(
+                It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<int>(), JobStatus.Completed), Times.Once);
+            _jobConfigurationService.Verify(s => s.UpdateJobRun(
+                It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<int>(), JobStatus.Error), Times.Never);
+        }
+
+        [Fact]
+        public async Task Run_ShouldNotMoveFiles_WhenArchivedCsvIsEmpty()
+        {
+            var approvedRecord = FundingRecord(FileCategory.ApprovedFunding, ApprovedBlobName);
+            var archivedRecord = FundingRecord(FileCategory.ArchivedFunding, ArchivedBlobName);
+            SetupSuccessfulImport(approvedRecord, archivedRecord, archivedImport: new List<FundedQualificationDTO>());
+
+            var response = await _function.Run(new MockHttpRequestData(_functionContext), "user");
+
+            Assert.IsType<NotFoundObjectResult>(response);
+            VerifyFilesNotMoved();
+        }
+
+        [Fact]
+        public async Task Run_ShouldNotMoveFiles_WhenArchivedFileNotReady()
+        {
+            var approvedRecord = FundingRecord(FileCategory.ApprovedFunding, ApprovedBlobName);
+            var archivedRecord = FundingRecord(FileCategory.ArchivedFunding, ArchivedBlobName);
+            SetupSuccessfulImport(approvedRecord, archivedRecord);
+
+            _fileProcessingService
+                .Setup(s => s.GetReadyFileAsync(FileCategory.ArchivedFunding, It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<DateTime>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new FileProcessingResult(false, false, null));
+
+            var response = await _function.Run(new MockHttpRequestData(_functionContext), "user");
+
+            Assert.IsType<OkObjectResult>(response);
+            VerifyFilesNotMoved();
+        }
+
+        [Fact]
+        public async Task Run_ShouldNotMoveFiles_WhenSystemExceptionThrown()
+        {
+            var approvedRecord = FundingRecord(FileCategory.ApprovedFunding, ApprovedBlobName);
+            var archivedRecord = FundingRecord(FileCategory.ArchivedFunding, ArchivedBlobName);
+            SetupSuccessfulImport(approvedRecord, archivedRecord);
+
+            _fundedQualificationWriter
+                .Setup(s => s.SeedFundingData())
+                .ThrowsAsync(new SystemException("seed failed"));
+
+            var response = await _function.Run(new MockHttpRequestData(_functionContext), "user");
+
+            Assert.IsType<StatusCodeResult>(response);
+            VerifyFilesNotMoved();
+        }
+
+        private void SetupSuccessfulImport(
+            FileRecord approvedRecord,
+            FileRecord archivedRecord,
+            List<FundedQualificationDTO>? archivedImport = null)
+        {
+            var qualificationLookups = _fixture.CreateMany<QualificationLookupItem>(5).ToList();
+            var fundedImport = _fixture.CreateMany<FundedQualificationDTO>(5).ToList();
+            archivedImport ??= _fixture.CreateMany<FundedQualificationDTO>(3).ToList();
+
+            _qualificationVersionRepository
+                .Setup(s => s.GetLatestQualificationVersionSnapshotsAsync())
+                .ReturnsAsync(qualificationLookups);
+
+            _fileProcessingService
+                .Setup(s => s.GetReadyFileAsync(FileCategory.ApprovedFunding, It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<DateTime>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new FileProcessingResult(true, false, new MemoryStream(new byte[] { 1 }), approvedRecord));
+
+            _fileProcessingService
+                .Setup(s => s.GetReadyFileAsync(FileCategory.ArchivedFunding, It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<DateTime>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new FileProcessingResult(true, false, new MemoryStream(new byte[] { 2 }), archivedRecord));
+
+            _fileProcessingService
+                .Setup(s => s.MoveFundedFilesToImportedAsync(It.IsAny<IReadOnlyCollection<FileRecord>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(true);
+
+            _csvReaderServiceMock
+                .SetupSequence(s => s.ReadCsvFromStreamAsync<FundedQualificationDTO, FundedQualificationsImportClassMap>(
+                    It.IsAny<Stream>(), qualificationLookups, It.IsAny<ILogger>()))
+                .ReturnsAsync(fundedImport)
+                .ReturnsAsync(archivedImport);
+
+            _qualificationsRepository.Setup(s => s.TruncateFundingTables()).Returns(Task.CompletedTask);
+            _fundedQualificationWriter.Setup(s => s.WriteQualifications(It.IsAny<List<FundedQualificationDTO>>())).ReturnsAsync(true);
+            _fundedQualificationWriter.Setup(s => s.SeedFundingData()).ReturnsAsync(true);
+        }
+
+        private void VerifyFilesNotMoved() =>
+            _fileProcessingService.Verify(s => s.MoveFundedFilesToImportedAsync(
+                It.IsAny<IReadOnlyCollection<FileRecord>>(), It.IsAny<CancellationToken>()), Times.Never);
+
+        private static FileRecord FundingRecord(FileCategory category, string blobPath) => new()
+        {
+            Id = Guid.NewGuid(),
+            FileCategory = category,
+            BlobContainer = ImportContainerName,
+            BlobPath = blobPath,
+            ScanResult = MalwareScanStatus.Clean
+        };
 
     }
 }
