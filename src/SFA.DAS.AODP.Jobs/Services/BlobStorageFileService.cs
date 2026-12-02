@@ -86,17 +86,8 @@ public sealed class BlobStorageFileService : IBlobStorageFileService
         var source = containerClient.GetBlobClient(sourcePath);
         var destination = containerClient.GetBlobClient(destinationPath);
 
-        var copyOperation = await destination.StartCopyFromUriAsync(source.Uri, new BlobCopyFromUriOptions(), cancellationToken);
-        await copyOperation.WaitForCompletionAsync(cancellationToken);
-
-        var properties = await destination.GetPropertiesAsync(cancellationToken: cancellationToken);
-
-        if (properties.Value.CopyStatus != CopyStatus.Success)
-        {
-            throw new InvalidOperationException(
-                $"Copy of {container}/{sourcePath} to {destinationPath} did not complete. " +
-                $"Status: {properties.Value.CopyStatus}, {properties.Value.CopyStatusDescription}");
-        }
+        await using var content = await source.OpenReadAsync(new BlobOpenReadOptions(allowModifications: false), cancellationToken);
+        await destination.UploadAsync(content, overwrite: false, cancellationToken);
     }
 
     public async Task<bool> DeleteFileAsync(

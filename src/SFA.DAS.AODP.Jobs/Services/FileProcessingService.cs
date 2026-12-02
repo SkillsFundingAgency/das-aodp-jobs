@@ -85,11 +85,12 @@ namespace SFA.DAS.AODP.Jobs.Services
         }
 
         public async Task<bool> MoveFundedFilesToImportedAsync(
-    IReadOnlyCollection<FileRecord> files,
-    CancellationToken cancellationToken)
+IReadOnlyCollection<FileRecord> files,
+CancellationToken cancellationToken)
         {
             if (files.Count == 0)
             {
+                _logger.LogInformation("[{Service}] -> No funded import files to move.", nameof(FileProcessingService));
                 return true;
             }
 
@@ -99,6 +100,10 @@ namespace SFA.DAS.AODP.Jobs.Services
             {
                 foreach (var file in files)
                 {
+                    _logger.LogInformation(
+                        "[{Service}] -> Resetting scan status for {Container}/{Path} to NotScanned.",
+                        nameof(FileProcessingService), file.BlobContainer, file.BlobPath);
+
                     file.ScanResult = MalwareScanStatus.NotScanned;
                     await _fileRepo.UpdateAsync(file);
                 }
@@ -121,8 +126,17 @@ namespace SFA.DAS.AODP.Jobs.Services
                 foreach (var file in files)
                 {
                     var destination = BuildImportedPath(file.BlobPath, timestamp);
+
+                    _logger.LogInformation(
+                        "[{Service}] -> Copying {Container}/{Path} to {Destination}.",
+                        nameof(FileProcessingService), file.BlobContainer, file.BlobPath, destination);
+
                     await _blob.CopyFileAsync(file.BlobContainer, file.BlobPath, destination, cancellationToken);
                     copied.Add((file, destination));
+
+                    _logger.LogInformation(
+                        "[{Service}] -> Copied {Container}/{Path} to {Destination}.",
+                        nameof(FileProcessingService), file.BlobContainer, file.BlobPath, destination);
                 }
             }
             catch (Exception ex)
@@ -140,6 +154,10 @@ namespace SFA.DAS.AODP.Jobs.Services
             {
                 foreach (var (file, destination) in copied)
                 {
+                    _logger.LogInformation(
+                        "[{Service}] -> Deleting original {Container}/{Path}.",
+                        nameof(FileProcessingService), file.BlobContainer, file.BlobPath);
+
                     var deleted = await _blob.DeleteFileAsync(file.BlobContainer, file.BlobPath, cancellationToken);
                     if (!deleted)
                     {
@@ -163,7 +181,6 @@ namespace SFA.DAS.AODP.Jobs.Services
 
             return true;
         }
-
         private async Task RollBackCopiesAsync(
             List<(FileRecord File, string Destination)> copied,
             CancellationToken cancellationToken)

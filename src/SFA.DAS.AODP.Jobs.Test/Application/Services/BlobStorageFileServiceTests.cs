@@ -115,28 +115,35 @@ public class BlobStorageFileServiceTests
     }
 
     [Fact]
-    public async Task CopyFileAsync_CopiesAndWaits_WhenCopySucceeds()
+    public async Task CopyFileAsync_UploadsSourceContentToDestination()
     {
-        var (blobServiceClient, sourceBlob, destinationBlob, operation) = SetupCopy(CopyStatus.Success);
+        var (blobServiceClient, _, destinationBlob) = SetupCopy("approved content");
+        string? uploaded = null;
+        destinationBlob
+            .Setup(b => b.UploadAsync(It.IsAny<Stream>(), false, It.IsAny<CancellationToken>()))
+            .Callback<Stream, bool, CancellationToken>((s, _, _) => uploaded = new StreamReader(s).ReadToEnd())
+            .ReturnsAsync(Mock.Of<Azure.Response<BlobContentInfo>>());
+
         var service = new BlobStorageFileService(blobServiceClient.Object, new Mock<IDelayService>().Object);
 
         await service.CopyFileAsync("container", "approved.csv", "imported/approved.20261130-141500.csv", CancellationToken.None);
 
-        destinationBlob.Verify(b => b.StartCopyFromUriAsync(
-            sourceBlob.Object.Uri, It.IsAny<BlobCopyFromUriOptions>(), It.IsAny<CancellationToken>()), Times.Once);
-        operation.Verify(o => o.WaitForCompletionAsync(It.IsAny<CancellationToken>()), Times.Once);
+        Assert.Equal("approved content", uploaded);
+        destinationBlob.Verify(b => b.UploadAsync(It.IsAny<Stream>(), false, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
-    public async Task CopyFileAsync_Throws_WhenCopyDoesNotSucceed()
+    public async Task CopyFileAsync_Throws_WhenUploadFails()
     {
-        var (blobServiceClient, _, _, _) = SetupCopy(CopyStatus.Failed);
+        var (blobServiceClient, _, destinationBlob) = SetupCopy("approved content");
+        destinationBlob
+            .Setup(b => b.UploadAsync(It.IsAny<Stream>(), false, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new RequestFailedException(409, "The specified blob already exists."));
+
         var service = new BlobStorageFileService(blobServiceClient.Object, new Mock<IDelayService>().Object);
 
-        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+        await Assert.ThrowsAsync<RequestFailedException>(
             () => service.CopyFileAsync("container", "approved.csv", "imported/approved.20261130-141500.csv", CancellationToken.None));
-
-        Assert.Contains("did not complete", ex.Message);
     }
 
     [Theory]
@@ -193,27 +200,14 @@ public class BlobStorageFileServiceTests
         Assert.Equal(expectedParam, ex.ParamName);
     }
 
-    private static (Mock<BlobServiceClient>, Mock<BlobClient>, Mock<BlobClient>, Mock<CopyFromUriOperation>) SetupCopy(CopyStatus resultStatus)
+    private static (Mock<BlobServiceClient>, Mock<BlobClient>, Mock<BlobClient>) SetupCopy(string sourceContent)
     {
         var sourceBlob = new Mock<BlobClient>();
-        sourceBlob.Setup(b => b.Uri).Returns(new Uri("https://storage/container/approved.csv"));
-
-        var operation = new Mock<CopyFromUriOperation>();
-        operation
-            .Setup(o => o.WaitForCompletionAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Azure.Response.FromValue(0L, Mock.Of<Azure.Response>()));
-
-        var destinationProperties = BlobsModelFactory.BlobProperties(
-            blobCopyStatus: resultStatus,
-            copyStatusDescription: "test");
+        sourceBlob
+            .Setup(b => b.OpenReadAsync(It.IsAny<BlobOpenReadOptions>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new MemoryStream(Encoding.UTF8.GetBytes(sourceContent)));
 
         var destinationBlob = new Mock<BlobClient>();
-        destinationBlob
-            .Setup(b => b.StartCopyFromUriAsync(It.IsAny<Uri>(), It.IsAny<BlobCopyFromUriOptions>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(operation.Object);
-        destinationBlob
-            .Setup(b => b.GetPropertiesAsync(It.IsAny<BlobRequestConditions>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Azure.Response.FromValue(destinationProperties, Mock.Of<Azure.Response>()));
 
         var containerClient = new Mock<BlobContainerClient>();
         containerClient.Setup(c => c.GetBlobClient("approved.csv")).Returns(sourceBlob.Object);
@@ -222,6 +216,6 @@ public class BlobStorageFileServiceTests
         var blobServiceClient = new Mock<BlobServiceClient>();
         blobServiceClient.Setup(s => s.GetBlobContainerClient("container")).Returns(containerClient.Object);
 
-        return (blobServiceClient, sourceBlob, destinationBlob, operation);
+        return (blobServiceClient, sourceBlob, destinationBlob);
     }
 }
