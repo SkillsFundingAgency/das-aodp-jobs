@@ -174,7 +174,9 @@ namespace SFA.DAS.AODP.Functions
 
                 // Import succeeded: move the files so they can't be re-imported. A failed move doesn't
                 // undo the import — the data is already written — so it's logged, not treated as a job error.
-                var filesMoved = await _fileProcessingService.MoveFundedFilesToImportedAsync(importedFiles, req.FunctionContext.CancellationToken);
+                // CancellationToken.None: the caller's HTTP request may already have timed out (the import
+                // carries on regardless), and the move must still complete once the data has been written.
+                var filesMoved = await _fileProcessingService.MoveFundedFilesToImportedAsync(importedFiles, CancellationToken.None);
                 if (!filesMoved)
                 {
                     _logger.LogError($"[{nameof(FundedQualificationsDataFunction)}] -> Import completed but the funded import files could not be moved to imported/. They may be re-imported until moved.");

@@ -498,7 +498,7 @@ namespace SFA.DAS.AODP.Jobs.Test.Application.Functions
             Assert.IsType<OkObjectResult>(response);
             _fileProcessingService.Verify(s => s.MoveFundedFilesToImportedAsync(
                 It.Is<IReadOnlyCollection<FileRecord>>(f => f.Count == 2 && f.Contains(approvedRecord) && f.Contains(archivedRecord)),
-                It.IsAny<CancellationToken>()), Times.Once);
+                CancellationToken.None), Times.Once);
         }
 
         [Fact]
