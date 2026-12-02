@@ -55,8 +55,14 @@ namespace SFA.DAS.AODP.Jobs.Services.CSV
 
         private List<T> ReadCsv<T, TMap>(dynamic data, params object[] additionalParameters) where TMap : ClassMap<T>
         {
+            var config = new CsvConfiguration(CultureInfo.InvariantCulture)
+            {
+                // Skip rows where every field is empty (e.g. ",,,,," rows left by Excel)
+                ShouldSkipRecord = args => args.Row.Parser.Record?.All(string.IsNullOrWhiteSpace) ?? true
+            };
+
             using var streamReader = new StreamReader(data);
-            using var csvReader = new CsvReader(streamReader, CultureInfo.InvariantCulture);
+            using var csvReader = new CsvReader(streamReader, config);
 
             csvReader.Read();
             csvReader.ReadHeader();
@@ -90,7 +96,7 @@ namespace SFA.DAS.AODP.Jobs.Services.CSV
             {
                 try
                 {
-                    var record = csvReader.GetRecord<T>();                    
+                    var record = csvReader.GetRecord<T>();
 
                     records.Add(record);
                 }
