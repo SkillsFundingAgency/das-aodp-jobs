@@ -85,8 +85,8 @@ namespace SFA.DAS.AODP.Jobs.Services
         }
 
         public async Task<bool> MoveFundedFilesToImportedAsync(
-IReadOnlyCollection<FileRecord> files,
-CancellationToken cancellationToken)
+            IReadOnlyCollection<FileRecord> files,
+            CancellationToken cancellationToken)
         {
             if (files.Count == 0)
             {
@@ -181,6 +181,7 @@ CancellationToken cancellationToken)
 
             return true;
         }
+
         private async Task RollBackCopiesAsync(
             List<(FileRecord File, string Destination)> copied,
             CancellationToken cancellationToken)

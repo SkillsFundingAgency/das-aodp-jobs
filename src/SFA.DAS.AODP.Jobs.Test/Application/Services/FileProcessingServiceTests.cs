@@ -265,6 +265,37 @@ public class FileProcessingServiceTests
         _fileRepo.VerifyNoOtherCalls();
     }
 
+    [Fact]
+    public async Task MoveFundedFilesToImportedAsync_ReturnsFalse_WhenDeletingOriginalFails()
+    {
+        SetupMove();
+        var approved = CleanFundingRecord("approved.csv");
+        var archived = CleanFundingRecord("archived.csv");
+
+        _blobService
+            .Setup(b => b.DeleteFileAsync(FundingContainer, "approved.csv", It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("delete failed"));
+
+        var result = await _service.MoveFundedFilesToImportedAsync([approved, archived], CancellationToken.None);
+
+        Assert.False(result);
+
+        // Both files were copied before the delete failed
+        _blobService.Verify(b => b.CopyFileAsync(FundingContainer, "approved.csv", "imported/approved.20261130-141500.csv", It.IsAny<CancellationToken>()), Times.Once);
+        _blobService.Verify(b => b.CopyFileAsync(FundingContainer, "archived.csv", "imported/archived.20261130-141500.csv", It.IsAny<CancellationToken>()), Times.Once);
+
+        // Copies are kept (no rollback once copying has succeeded)
+        _blobService.Verify(b => b.DeleteFileAsync(FundingContainer, "imported/approved.20261130-141500.csv", It.IsAny<CancellationToken>()), Times.Never);
+        _blobService.Verify(b => b.DeleteFileAsync(FundingContainer, "imported/archived.20261130-141500.csv", It.IsAny<CancellationToken>()), Times.Never);
+
+        // Stops at the first failed delete
+        _blobService.Verify(b => b.DeleteFileAsync(FundingContainer, "archived.csv", It.IsAny<CancellationToken>()), Times.Never);
+
+        // Records stay NotScanned, so re-import is blocked
+        Assert.Equal(MalwareScanStatus.NotScanned, approved.ScanResult);
+        Assert.Equal(MalwareScanStatus.NotScanned, archived.ScanResult);
+    }
+
     private void SetupMove()
     {
         _clock.Setup(c => c.UtcNow).Returns(MoveTime);

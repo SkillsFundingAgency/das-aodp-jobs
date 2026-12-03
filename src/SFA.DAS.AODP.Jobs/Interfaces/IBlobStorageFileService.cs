@@ -5,8 +5,8 @@ public interface IBlobStorageFileService
     Task<Stream> DownloadFileAsync(string container, string blobPath,  CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Copies a blob to a new path in the same container and waits for the copy to complete.
-    /// Throws if the copy does not finish successfully.
+    /// Copies a blob to a new path in the same container by downloading and re-uploading it.
+    /// Throws if the destination already exists or the copy fails.
     /// </summary>
     Task CopyFileAsync(string container, string sourcePath, string destinationPath, CancellationToken cancellationToken = default);
 

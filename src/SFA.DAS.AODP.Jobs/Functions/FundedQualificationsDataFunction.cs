@@ -33,7 +33,7 @@ namespace SFA.DAS.AODP.Functions
 
         [Function("ApprovedQualificationsDataFunction")]
         public async Task<IActionResult> Run(
-    [HttpTrigger(AuthorizationLevel.Function, "get", "post", Route = "api/approvedQualificationsImport/{username}")] HttpRequestData req, string username = "")
+            [HttpTrigger(AuthorizationLevel.Function, "get", "post", Route = "api/approvedQualificationsImport/{username}")] HttpRequestData req, string username = "")
         {
             _logger.LogInformation($"[{nameof(FundedQualificationsDataFunction)}] -> Reading Configuration");
             var jobControl = await _jobConfigurationService.ReadFundedJobConfiguration();
