@@ -67,6 +67,9 @@ namespace SFA.DAS.AODP.Functions
                 var totalRecords = 0;
                 var totalArchivedRecords = 0;
 
+                // Files used by this run, moved to imported/ once the run completes successfully
+                var importedFiles = new List<FileRecord>();
+
                 var tablesCleared = false;
                 if (jobControl.ImportFundedCsv)
                 {
@@ -85,6 +88,10 @@ namespace SFA.DAS.AODP.Functions
                         return new OkObjectResult("File not ready — retrying");
                     }
 
+                    if (fundedFileResult.File != null)
+                    {
+                        importedFiles.Add(fundedFileResult.File);
+                    }
 
                     await using var fundedStream = fundedFileResult.Stream!;
 
@@ -128,6 +135,10 @@ namespace SFA.DAS.AODP.Functions
                         return new OkObjectResult("File not ready — retrying");
                     }
 
+                    if (archivedFileResult.File != null)
+                    {
+                        importedFiles.Add(archivedFileResult.File);
+                    }
 
                     await using var archivedStream = archivedFileResult.Stream!;
 
@@ -160,6 +171,16 @@ namespace SFA.DAS.AODP.Functions
                 }
 
                 await _jobConfigurationService.UpdateJobRun(username, jobControl.JobId, jobControl.JobRunId, totalProcessedRecords, JobStatus.Completed);
+
+                // Import succeeded: move the files so they can't be re-imported. A failed move doesn't
+                // undo the import — the data is already written — so it's logged, not treated as a job error.
+                // CancellationToken.None: the caller's HTTP request may already have timed out (the import
+                // carries on regardless), and the move must still complete once the data has been written.
+                var filesMoved = await _fileProcessingService.MoveFundedFilesToImportedAsync(importedFiles, CancellationToken.None);
+                if (!filesMoved)
+                {
+                    _logger.LogError($"[{nameof(FundedQualificationsDataFunction)}] -> Import completed but the funded import files could not be moved to imported/. They may be re-imported until moved.");
+                }
 
                 var msg = $"[{nameof(FundedQualificationsDataFunction)}] -> {totalRecords} approved qualifications imported, {totalArchivedRecords} archived qualifications imported";
                 _logger.LogInformation(msg);
