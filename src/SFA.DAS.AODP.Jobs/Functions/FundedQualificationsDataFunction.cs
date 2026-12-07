@@ -6,6 +6,9 @@ namespace SFA.DAS.AODP.Functions
 {
     public class FundedQualificationsDataFunction
     {
+        private const int MoveAttempts = 3;
+        private static readonly TimeSpan MoveRetryDelay = TimeSpan.FromSeconds(5);
+
         private readonly ILogger<FundedQualificationsDataFunction> _logger;
         private readonly ICsvReaderService _csvReaderService;
         private readonly IJobConfigurationService _jobConfigurationService;
@@ -13,6 +16,7 @@ namespace SFA.DAS.AODP.Functions
         private readonly IQualificationsRepository _qualificationsRepository;
         private readonly IQualificationVersionRepository _qualificationVersionRepository;
         private readonly IFileProcessingService _fileProcessingService;
+        private readonly IDelayService _delayService;
 
         public FundedQualificationsDataFunction(ILogger<FundedQualificationsDataFunction> logger,
             ICsvReaderService csvReaderService,
@@ -20,7 +24,8 @@ namespace SFA.DAS.AODP.Functions
             IFundedQualificationWriter fundedQualificationWriter,
             IQualificationsRepository qualificationsRepository,
             IQualificationVersionRepository qualificationVersionRepository,
-            IFileProcessingService fileProcessingService)
+            IFileProcessingService fileProcessingService,
+            IDelayService delayService)
         {
             _logger = logger;
             _csvReaderService = csvReaderService;
@@ -29,6 +34,7 @@ namespace SFA.DAS.AODP.Functions
             _qualificationsRepository = qualificationsRepository;
             _qualificationVersionRepository = qualificationVersionRepository;
             _fileProcessingService = fileProcessingService;
+            _delayService = delayService;
         }
 
         [Function("ApprovedQualificationsDataFunction")]
@@ -95,7 +101,6 @@ namespace SFA.DAS.AODP.Functions
 
                     await using var fundedStream = fundedFileResult.Stream!;
 
-
                     var approvedQualifications = await _csvReaderService.ReadCsvFromStreamAsync<FundedQualificationDTO, FundedQualificationsImportClassMap>(fundedStream, qualificationCache, _logger);
                     //Commented out method to read a file from disk, useful for testing
                     //var path = "D:\\Source\\Repos\\das-aodp-jobs\\src\\SFA.DAS.AODP.Jobs\\Data\\approved.csv";
@@ -105,7 +110,11 @@ namespace SFA.DAS.AODP.Functions
                     {
                         await _qualificationsRepository.TruncateFundingTables();
                         tablesCleared = true;
-                        await _fundedQualificationWriter.WriteQualifications(approvedQualifications);
+
+                        if (!await _fundedQualificationWriter.WriteQualifications(approvedQualifications))
+                        {
+                            return await FailRun(username, jobControl, "Failed to write approved qualifications. Files not moved");
+                        }
                     }
                     else
                     {
@@ -120,7 +129,6 @@ namespace SFA.DAS.AODP.Functions
                 if (jobControl.ImportArchivedCsv)
                 {
                     _logger.LogInformation($"[{nameof(FundedQualificationsDataFunction)}] -> Importing Archived CSV");
-
 
                     var archivedFileResult = await _fileProcessingService.GetReadyFileAsync(
                         FileCategory.ArchivedFunding,
@@ -149,7 +157,11 @@ namespace SFA.DAS.AODP.Functions
                         {
                             await _qualificationsRepository.TruncateFundingTables();
                         }
-                        await _fundedQualificationWriter.WriteQualifications(archivedQualifications);
+
+                        if (!await _fundedQualificationWriter.WriteQualifications(archivedQualifications))
+                        {
+                            return await FailRun(username, jobControl, "Failed to write archived qualifications. Files not moved");
+                        }
                     }
                     else
                     {
@@ -167,20 +179,24 @@ namespace SFA.DAS.AODP.Functions
                 if ((totalProcessedRecords) > 0)
                 {
                     _logger.LogInformation($"Seeding funded data into funding offers");
-                    await _fundedQualificationWriter.SeedFundingData();
+
+                    if (!await _fundedQualificationWriter.SeedFundingData())
+                    {
+                        return await FailRun(username, jobControl, "Failed to seed funding data. Files not moved");
+                    }
+                }
+
+                // Data written: move the files so they can't be re-imported. Retried a few times. If it still
+                // fails, the import itself has succeeded and the records are already NotScanned (re-import is
+                // blocked), so the run stays Completed and the failure is logged as an error for manual clean-up.
+                // CancellationToken.None (in MoveFilesWithRetryAsync): the caller's HTTP request may already have
+                // timed out (the import carries on regardless), and the move must still complete.
+                if (!await MoveFilesWithRetryAsync(importedFiles))
+                {
+                    _logger.LogError($"[{nameof(FundedQualificationsDataFunction)}] -> Import completed but the funded import files could not be moved to imported/ after {MoveAttempts} attempts. Manual clean-up required.");
                 }
 
                 await _jobConfigurationService.UpdateJobRun(username, jobControl.JobId, jobControl.JobRunId, totalProcessedRecords, JobStatus.Completed);
-
-                // Import succeeded: move the files so they can't be re-imported. A failed move doesn't
-                // undo the import — the data is already written — so it's logged, not treated as a job error.
-                // CancellationToken.None: the caller's HTTP request may already have timed out (the import
-                // carries on regardless), and the move must still complete once the data has been written.
-                var filesMoved = await _fileProcessingService.MoveFundedFilesToImportedAsync(importedFiles, CancellationToken.None);
-                if (!filesMoved)
-                {
-                    _logger.LogError($"[{nameof(FundedQualificationsDataFunction)}] -> Import completed but the funded import files could not be moved to imported/. They may be re-imported until moved.");
-                }
 
                 var msg = $"[{nameof(FundedQualificationsDataFunction)}] -> {totalRecords} approved qualifications imported, {totalArchivedRecords} archived qualifications imported";
                 _logger.LogInformation(msg);
@@ -198,9 +214,33 @@ namespace SFA.DAS.AODP.Functions
                 await _jobConfigurationService.UpdateJobRun(username, jobControl.JobId, jobControl.JobRunId, 0, JobStatus.Error);
                 return new StatusCodeResult(500);
             }
+        }
 
+        private async Task<bool> MoveFilesWithRetryAsync(IReadOnlyCollection<FileRecord> files)
+        {
+            for (var attempt = 1; attempt <= MoveAttempts; attempt++)
+            {
+                if (await _fileProcessingService.MoveFundedFilesToImportedAsync(files, CancellationToken.None))
+                {
+                    return true;
+                }
 
+                if (attempt < MoveAttempts)
+                {
+                    _logger.LogWarning($"[{nameof(FundedQualificationsDataFunction)}] -> Moving funded import files failed (attempt {attempt} of {MoveAttempts}). Retrying in {MoveRetryDelay.TotalSeconds} seconds.");
+                    await _delayService.DelayAsync(MoveRetryDelay, CancellationToken.None);
+                }
+            }
+
+            return false;
+        }
+
+        // Mark the run as failed and stop. Used where a step reports failure by returning false.
+        private async Task<IActionResult> FailRun(string username, FundedJobControl jobControl, string reason)
+        {
+            _logger.LogError($"[{nameof(FundedQualificationsDataFunction)}] -> {reason}. Run marked as Error.");
+            await _jobConfigurationService.UpdateJobRun(username, jobControl.JobId, jobControl.JobRunId, 0, JobStatus.Error);
+            return new StatusCodeResult(500);
         }
     }
 }
-

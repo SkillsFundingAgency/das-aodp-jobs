@@ -2,6 +2,7 @@
 using SFA.DAS.AODP.Data.Entities.Files;
 using SFA.DAS.AODP.Functions;
 using SFA.DAS.AODP.Infrastructure.Interfaces;
+using SFA.DAS.AODP.Infrastructure.Services;
 using SFA.DAS.AODP.Jobs.Services.CSV;
 using SFA.DAS.AODP.Jobs.Test.Mocks;
 using SFA.DAS.AODP.Models.Qualification;
@@ -26,6 +27,7 @@ namespace SFA.DAS.AODP.Jobs.Test.Application.Functions
         private const string ImportContainerName = "funded-qualifications-import";
         private const string ApprovedBlobName = "approved.csv";
         private const string ArchivedBlobName = "archived.csv";
+        private readonly Mock<IDelayService> _delayService = new();
 
         public FundedQualificationsDataFunctionTests()
         {
@@ -63,7 +65,8 @@ namespace SFA.DAS.AODP.Jobs.Test.Application.Functions
                 _fundedQualificationWriter.Object,
                 _qualificationsRepository.Object,
                 _qualificationVersionRepository.Object,
-                _fileProcessingService.Object);
+                _fileProcessingService.Object,
+                _delayService.Object);
         }
 
         [Fact]
@@ -111,6 +114,9 @@ namespace SFA.DAS.AODP.Jobs.Test.Application.Functions
             _fundedQualificationWriter.Setup(s => s.WriteQualifications(fundedImport)).ReturnsAsync(true);
             _fundedQualificationWriter.Setup(s => s.WriteQualifications(archivedImport)).ReturnsAsync(true);
             _fundedQualificationWriter.Setup(s => s.SeedFundingData()).ReturnsAsync(true);
+            _fileProcessingService
+                .Setup(s => s.MoveFundedFilesToImportedAsync(It.IsAny<IReadOnlyCollection<FileRecord>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(true);
 
             var httpRequestData = new MockHttpRequestData(_functionContext);
 
@@ -438,6 +444,10 @@ namespace SFA.DAS.AODP.Jobs.Test.Application.Functions
                 .ReturnsAsync(archivedImport);
 
             _fundedQualificationWriter.Setup(s => s.WriteQualifications(archivedImport)).ReturnsAsync(true);
+            _fundedQualificationWriter.Setup(s => s.SeedFundingData()).ReturnsAsync(true);
+            _fileProcessingService
+                .Setup(s => s.MoveFundedFilesToImportedAsync(It.IsAny<IReadOnlyCollection<FileRecord>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(true);
 
             var httpRequestData = new MockHttpRequestData(_functionContext);
             var response = await _function.Run(httpRequestData, "user");
@@ -478,6 +488,10 @@ namespace SFA.DAS.AODP.Jobs.Test.Application.Functions
                 .ReturnsAsync(fundedImport);
 
             _fundedQualificationWriter.Setup(s => s.WriteQualifications(fundedImport)).ReturnsAsync(true);
+            _fundedQualificationWriter.Setup(s => s.SeedFundingData()).ReturnsAsync(true);
+            _fileProcessingService
+                .Setup(s => s.MoveFundedFilesToImportedAsync(It.IsAny<IReadOnlyCollection<FileRecord>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(true);
 
             var httpRequestData = new MockHttpRequestData(_functionContext);
             var response = await _function.Run(httpRequestData, "user");
@@ -518,7 +532,7 @@ namespace SFA.DAS.AODP.Jobs.Test.Application.Functions
         }
 
         [Fact]
-        public async Task Run_ShouldStillReturnOk_WhenFileMoveFails()
+        public async Task Run_ShouldStillComplete_WhenFileMoveFailsAfterRetries()
         {
             var approvedRecord = FundingRecord(FileCategory.ApprovedFunding, ApprovedBlobName);
             var archivedRecord = FundingRecord(FileCategory.ArchivedFunding, ArchivedBlobName);
@@ -531,10 +545,34 @@ namespace SFA.DAS.AODP.Jobs.Test.Application.Functions
             var response = await _function.Run(new MockHttpRequestData(_functionContext), "user");
 
             Assert.IsType<OkObjectResult>(response);
+            _fileProcessingService.Verify(s => s.MoveFundedFilesToImportedAsync(
+                It.IsAny<IReadOnlyCollection<FileRecord>>(), CancellationToken.None), Times.Exactly(3));
+            _delayService.Verify(d => d.DelayAsync(It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
             _jobConfigurationService.Verify(s => s.UpdateJobRun(
                 It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<int>(), JobStatus.Completed), Times.Once);
             _jobConfigurationService.Verify(s => s.UpdateJobRun(
                 It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<int>(), JobStatus.Error), Times.Never);
+        }
+
+        [Fact]
+        public async Task Run_ShouldComplete_WhenFileMoveSucceedsOnRetry()
+        {
+            var approvedRecord = FundingRecord(FileCategory.ApprovedFunding, ApprovedBlobName);
+            var archivedRecord = FundingRecord(FileCategory.ArchivedFunding, ArchivedBlobName);
+            SetupSuccessfulImport(approvedRecord, archivedRecord);
+
+            _fileProcessingService
+                .SetupSequence(s => s.MoveFundedFilesToImportedAsync(It.IsAny<IReadOnlyCollection<FileRecord>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(false)
+                .ReturnsAsync(true);
+
+            var response = await _function.Run(new MockHttpRequestData(_functionContext), "user");
+
+            Assert.IsType<OkObjectResult>(response);
+            _fileProcessingService.Verify(s => s.MoveFundedFilesToImportedAsync(
+                It.IsAny<IReadOnlyCollection<FileRecord>>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
+            _jobConfigurationService.Verify(s => s.UpdateJobRun(
+                It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<int>(), JobStatus.Completed), Times.Once);
         }
 
         [Fact]
@@ -581,6 +619,46 @@ namespace SFA.DAS.AODP.Jobs.Test.Application.Functions
             var response = await _function.Run(new MockHttpRequestData(_functionContext), "user");
 
             Assert.IsType<StatusCodeResult>(response);
+            VerifyFilesNotMoved();
+        }
+
+        [Fact]
+        public async Task Run_ShouldFailAndNotMoveFiles_WhenWriteQualificationsReturnsFalse()
+        {
+            var approvedRecord = FundingRecord(FileCategory.ApprovedFunding, ApprovedBlobName);
+            var archivedRecord = FundingRecord(FileCategory.ArchivedFunding, ArchivedBlobName);
+            SetupSuccessfulImport(approvedRecord, archivedRecord);
+
+            _fundedQualificationWriter
+                .Setup(s => s.WriteQualifications(It.IsAny<List<FundedQualificationDTO>>()))
+                .ReturnsAsync(false);
+
+            var response = await _function.Run(new MockHttpRequestData(_functionContext), "user");
+
+            var status = Assert.IsType<StatusCodeResult>(response);
+            Assert.Equal(500, status.StatusCode);
+            _jobConfigurationService.Verify(s => s.UpdateJobRun(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Guid>(), 0, JobStatus.Error), Times.Once);
+            _fundedQualificationWriter.Verify(s => s.SeedFundingData(), Times.Never);
+            VerifyFilesNotMoved();
+        }
+
+        [Fact]
+        public async Task Run_ShouldFailAndNotMoveFiles_WhenSeedFundingDataReturnsFalse()
+        {
+            var approvedRecord = FundingRecord(FileCategory.ApprovedFunding, ApprovedBlobName);
+            var archivedRecord = FundingRecord(FileCategory.ArchivedFunding, ArchivedBlobName);
+            SetupSuccessfulImport(approvedRecord, archivedRecord);
+
+            _fundedQualificationWriter
+                .Setup(s => s.SeedFundingData())
+                .ReturnsAsync(false);
+
+            var response = await _function.Run(new MockHttpRequestData(_functionContext), "user");
+
+            var status = Assert.IsType<StatusCodeResult>(response);
+            Assert.Equal(500, status.StatusCode);
+            _jobConfigurationService.Verify(s => s.UpdateJobRun(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Guid>(), 0, JobStatus.Error), Times.Once);
+            _jobConfigurationService.Verify(s => s.UpdateJobRun(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<int>(), JobStatus.Completed), Times.Never);
             VerifyFilesNotMoved();
         }
 
