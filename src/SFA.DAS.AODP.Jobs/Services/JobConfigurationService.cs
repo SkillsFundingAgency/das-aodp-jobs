@@ -52,7 +52,7 @@
                 var configEntries = await _jobsRepository.GetJobConfigurationsByIdAsync(jobControl.JobId);
                 var runApiImportValue = configEntries.FirstOrDefault(f => f.Name == nameof(JobConfiguration.ApiImport))?.Value ?? "false";
                 var processStagingDataValue = configEntries.FirstOrDefault(f => f.Name == nameof(JobConfiguration.ProcessStagingData))?.Value ?? "false";
-                
+
                 jobControl.RunApiImport = bool.Parse(runApiImportValue);
                 jobControl.ProcessStagingData = bool.Parse(processStagingDataValue);
             }
@@ -75,7 +75,7 @@
                 var configEntries = await _jobsRepository.GetJobConfigurationsByIdAsync(jobControl.JobId);
                 var importFundedCsvValue = configEntries.FirstOrDefault(f => f.Name == nameof(JobConfiguration.ImportFundedCsv))?.Value ?? "false";
                 var importArchivedCsvValue = configEntries.FirstOrDefault(f => f.Name == nameof(JobConfiguration.ImportArchivedCsv))?.Value ?? "false";
-                
+
                 jobControl.ImportFundedCsv = bool.Parse(importFundedCsvValue);
                 jobControl.ImportArchivedCsv = bool.Parse(importArchivedCsvValue);
             }
@@ -105,6 +105,9 @@
 
             return jobRunControl;
         }
+
+        public async Task<DateTime?> GetLastCompletedJobRunStartTimeAsync(string jobName) =>
+            await _jobsRepository.GetLastJobRunStartTimeAsync(jobName, JobStatus.Completed.ToString());
 
         public async Task<PldnsImportControl> ReadPldnsImportConfiguration()
         {

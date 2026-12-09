@@ -49,6 +49,34 @@ namespace SFA.DAS.AODP.Jobs.Test.Application.Services
             File.Delete(filePath);
         }
 
+        [Fact]
+        public void ReadCSVFromFilePath_ShouldSkipEmptyRows_WithoutLoggingErrors()
+        {
+            // Arrange
+            var csvContent = "Id,Name,Test_FundingAvailable\n1,Test,100\n2,Test2,200\n,,\n,,\n , , \n";
+            var filePath = "test-empty-rows.csv";
+            File.WriteAllText(filePath, csvContent);
+
+            // Act
+            var result = _csvReaderService.ReadCSVFromFilePath<TestRecord, TestRecordMap>(
+                filePath,
+                new List<AwardingOrganisation>(),
+                new List<Qualification>()
+            );
+
+            // Assert
+            Assert.Equal(2, result.Count);
+            _loggerMock.Verify(l => l.Log(
+                LogLevel.Error,
+                It.IsAny<EventId>(),
+                It.IsAny<It.IsAnyType>(),
+                It.IsAny<Exception?>(),
+                It.IsAny<Func<It.IsAnyType, Exception?, string>>()), Times.Never);
+
+            // Clean up
+            File.Delete(filePath);
+        }
+
         private class TestRecord
         {
             public int? Id { get; set; } = null;

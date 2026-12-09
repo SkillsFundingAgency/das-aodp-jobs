@@ -142,6 +142,16 @@ namespace SFA.DAS.AODP.Data.Repositories.Jobs
             return null;
         }
 
+        public async Task<DateTime?> GetLastJobRunStartTimeAsync(string jobName, string status)
+        {
+            // No try/catch: a null result means "no matching run", so database errors must not be turned into null.
+            return await _context.JobRuns
+                .Where(w => w.Job.Name == jobName && w.Status == status)
+                .OrderByDescending(o => o.StartTime)
+                .Select(s => (DateTime?)s.StartTime)
+                .FirstOrDefaultAsync();
+        }
+
         public async Task<JobRun?> GetLastJobRunsAsync(string jobName)
         {
             try
