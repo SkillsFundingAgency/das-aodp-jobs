@@ -19,15 +19,28 @@ namespace SFA.DAS.AODP.Jobs.Services
             CancellationToken cancellationToken);
 
         /// <summary>
-        /// Called after a successful funded import. Resets each FileRecord's scan status to
-        /// NotScanned so the same files can't be imported again, then moves the files to
-        /// imported/ with a timestamp.
-        /// Records are reset first, so re-import is blocked even if the move then fails.
+        /// Called after a successful funded import, as tidy-up. Resets each FileRecord's scan status
+        /// to NotScanned (so the web check shows "No new file uploaded"), then moves the files to
+        /// imported/ with a timestamp. Re-import is prevented by <see cref="IsNewSinceLastImportAsync"/>,
+        /// not by this method, so a failure here is safe to log and ignore.
         /// The move is all or nothing: if any copy fails, copies already made are removed and
         /// the originals are left in place. Never throws — returns false and logs on failure.
         /// </summary>
         Task<bool> MoveFundedFilesToImportedAsync(
             IReadOnlyCollection<FileRecord> files,
+            CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Returns true only if the file's blob was last modified (uploaded) after the StartTime of the
+        /// most recent run of <paramref name="jobName"/> with Status = Completed, i.e. it hasn't been
+        /// used in a successful import yet. Returns true if there has never been a Completed run.
+        /// Fails closed: returns false if the file is missing or the check can't be completed.
+        /// Defender scans write blob index tags, which don't change LastModified, so a rescan can't
+        /// make an already-imported file look new.
+        /// </summary>
+        Task<bool> IsNewSinceLastImportAsync(
+            FileRecord? file,
+            string jobName,
             CancellationToken cancellationToken);
     }
     public class FileProcessingService : IFileProcessingService
@@ -180,6 +193,52 @@ namespace SFA.DAS.AODP.Jobs.Services
             }
 
             return true;
+        }
+
+        public async Task<bool> IsNewSinceLastImportAsync(
+            FileRecord? file,
+            string jobName,
+            CancellationToken cancellationToken)
+        {
+            if (file == null)
+            {
+                _logger.LogWarning("[{Service}] -> No file record to check for {JobName}; refusing import.", nameof(FileProcessingService), jobName);
+                return false;
+            }
+
+            try
+            {
+                var lastCompletedStart = await _jobService.GetLastCompletedJobRunStartTimeAsync(jobName);
+                if (lastCompletedStart == null)
+                {
+                    _logger.LogInformation(
+                        "[{Service}] -> No Completed {JobName} run found; {Container}/{Path} treated as new.",
+                        nameof(FileProcessingService), jobName, file.BlobContainer, file.BlobPath);
+                    return true;
+                }
+
+                var lastModified = await _blob.GetLastModifiedAsync(file.BlobContainer, file.BlobPath, cancellationToken);
+
+                // Job run times are stored as UTC without a Kind; blob LastModified is a UTC DateTimeOffset.
+                var cutOffUtc = DateTime.SpecifyKind(lastCompletedStart.Value, DateTimeKind.Utc);
+                var isNew = lastModified.UtcDateTime > cutOffUtc;
+
+                if (!isNew)
+                {
+                    _logger.LogWarning(
+                        "[{Service}] -> {Container}/{Path} was last modified at {LastModified:O}, not after the last Completed {JobName} run started at {CutOff:O}. It has already been imported.",
+                        nameof(FileProcessingService), file.BlobContainer, file.BlobPath, lastModified.UtcDateTime, jobName, cutOffUtc);
+                }
+
+                return isNew;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex,
+                    "[{Service}] -> Could not check whether {Container}/{Path} is new since the last {JobName} import; refusing import.",
+                    nameof(FileProcessingService), file.BlobContainer, file.BlobPath, jobName);
+                return false;
+            }
         }
 
         private async Task RollBackCopiesAsync(

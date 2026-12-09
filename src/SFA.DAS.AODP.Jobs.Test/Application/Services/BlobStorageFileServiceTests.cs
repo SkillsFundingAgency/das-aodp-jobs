@@ -200,6 +200,43 @@ public class BlobStorageFileServiceTests
         Assert.Equal(expectedParam, ex.ParamName);
     }
 
+    [Fact]
+    public async Task GetLastModifiedAsync_ReturnsBlobLastModified()
+    {
+        var lastModified = new DateTimeOffset(2026, 12, 8, 16, 18, 15, TimeSpan.Zero);
+        var properties = BlobsModelFactory.BlobProperties(lastModified: lastModified);
+
+        var blob = new Mock<BlobClient>();
+        blob
+            .Setup(b => b.GetPropertiesAsync(It.IsAny<BlobRequestConditions>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Azure.Response.FromValue(properties, Mock.Of<Azure.Response>()));
+
+        var containerClient = new Mock<BlobContainerClient>();
+        containerClient.Setup(c => c.GetBlobClient("approved.csv")).Returns(blob.Object);
+
+        var blobServiceClient = new Mock<BlobServiceClient>();
+        blobServiceClient.Setup(s => s.GetBlobContainerClient("container")).Returns(containerClient.Object);
+
+        var service = new BlobStorageFileService(blobServiceClient.Object, new Mock<IDelayService>().Object);
+
+        var result = await service.GetLastModifiedAsync("container", "approved.csv", CancellationToken.None);
+
+        Assert.Equal(lastModified, result);
+    }
+
+    [Theory]
+    [InlineData(null, "approved.csv", "container")]
+    [InlineData("container", null, "blobPath")]
+    public async Task GetLastModifiedAsync_ThrowsArgumentException_WhenArgumentMissing(string? container, string? blobPath, string expectedParam)
+    {
+        var service = new BlobStorageFileService(new Mock<BlobServiceClient>().Object, new Mock<IDelayService>().Object);
+
+        var ex = await Assert.ThrowsAsync<ArgumentException>(
+            () => service.GetLastModifiedAsync(container!, blobPath!, CancellationToken.None));
+
+        Assert.Equal(expectedParam, ex.ParamName);
+    }
+
     private static (Mock<BlobServiceClient>, Mock<BlobClient>, Mock<BlobClient>) SetupCopy(string sourceContent)
     {
         var sourceBlob = new Mock<BlobClient>();

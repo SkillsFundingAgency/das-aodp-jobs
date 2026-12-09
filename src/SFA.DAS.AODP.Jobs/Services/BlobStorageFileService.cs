@@ -108,4 +108,23 @@ public sealed class BlobStorageFileService : IBlobStorageFileService
         var response = await blobClient.DeleteIfExistsAsync(cancellationToken: cancellationToken);
         return response.Value;
     }
+
+    public async Task<DateTimeOffset> GetLastModifiedAsync(
+        string container,
+        string blobPath,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(container))
+            throw new ArgumentException("Container name must be provided.", nameof(container));
+
+        if (string.IsNullOrWhiteSpace(blobPath))
+            throw new ArgumentException("Blob path must be provided.", nameof(blobPath));
+
+        var blobClient = _blobServiceClient
+            .GetBlobContainerClient(container)
+            .GetBlobClient(blobPath);
+
+        var properties = await blobClient.GetPropertiesAsync(cancellationToken: cancellationToken);
+        return properties.Value.LastModified;
+    }
 }

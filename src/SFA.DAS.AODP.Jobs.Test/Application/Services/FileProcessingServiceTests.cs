@@ -305,6 +305,84 @@ public class FileProcessingServiceTests
             .ReturnsAsync(true);
     }
 
+    private const string FundedJob = "FundedQualifications";
+    private static readonly DateTime LastCompletedStart = new(2026, 12, 8, 10, 0, 0, DateTimeKind.Unspecified);
+
+    [Fact]
+    public async Task IsNewSinceLastImportAsync_ReturnsTrue_WhenUploadedAfterLastCompletedRunStarted()
+    {
+        var file = CleanFundingRecord("approved.csv");
+        _jobService.Setup(j => j.GetLastCompletedJobRunStartTimeAsync(FundedJob)).ReturnsAsync(LastCompletedStart);
+        _blobService
+            .Setup(b => b.GetLastModifiedAsync(FundingContainer, "approved.csv", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DateTimeOffset(2026, 12, 8, 10, 0, 1, TimeSpan.Zero));
+
+        var result = await _service.IsNewSinceLastImportAsync(file, FundedJob, CancellationToken.None);
+
+        Assert.True(result);
+    }
+
+    [Theory]
+    [InlineData(0)]     // modified at exactly the start time
+    [InlineData(-60)]   // modified before the run started
+    public async Task IsNewSinceLastImportAsync_ReturnsFalse_WhenNotUploadedAfterLastCompletedRunStarted(int secondsFromStart)
+    {
+        var file = CleanFundingRecord("approved.csv");
+        _jobService.Setup(j => j.GetLastCompletedJobRunStartTimeAsync(FundedJob)).ReturnsAsync(LastCompletedStart);
+        _blobService
+            .Setup(b => b.GetLastModifiedAsync(FundingContainer, "approved.csv", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DateTimeOffset(DateTime.SpecifyKind(LastCompletedStart, DateTimeKind.Utc)).AddSeconds(secondsFromStart));
+
+        var result = await _service.IsNewSinceLastImportAsync(file, FundedJob, CancellationToken.None);
+
+        Assert.False(result);
+    }
+
+    [Fact]
+    public async Task IsNewSinceLastImportAsync_ReturnsTrue_WhenNoCompletedRunExists()
+    {
+        var file = CleanFundingRecord("approved.csv");
+        _jobService.Setup(j => j.GetLastCompletedJobRunStartTimeAsync(FundedJob)).ReturnsAsync((DateTime?)null);
+
+        var result = await _service.IsNewSinceLastImportAsync(file, FundedJob, CancellationToken.None);
+
+        Assert.True(result);
+        _blobService.Verify(b => b.GetLastModifiedAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task IsNewSinceLastImportAsync_ReturnsFalse_WhenFileRecordIsNull()
+    {
+        var result = await _service.IsNewSinceLastImportAsync(null, FundedJob, CancellationToken.None);
+
+        Assert.False(result);
+    }
+
+    [Fact]
+    public async Task IsNewSinceLastImportAsync_ReturnsFalse_WhenLastRunLookupFails()
+    {
+        var file = CleanFundingRecord("approved.csv");
+        _jobService.Setup(j => j.GetLastCompletedJobRunStartTimeAsync(FundedJob)).ThrowsAsync(new InvalidOperationException("db down"));
+
+        var result = await _service.IsNewSinceLastImportAsync(file, FundedJob, CancellationToken.None);
+
+        Assert.False(result);
+    }
+
+    [Fact]
+    public async Task IsNewSinceLastImportAsync_ReturnsFalse_WhenBlobLookupFails()
+    {
+        var file = CleanFundingRecord("approved.csv");
+        _jobService.Setup(j => j.GetLastCompletedJobRunStartTimeAsync(FundedJob)).ReturnsAsync(LastCompletedStart);
+        _blobService
+            .Setup(b => b.GetLastModifiedAsync(FundingContainer, "approved.csv", It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new Azure.RequestFailedException(404, "Blob not found"));
+
+        var result = await _service.IsNewSinceLastImportAsync(file, FundedJob, CancellationToken.None);
+
+        Assert.False(result);
+    }
+
     private static FileRecord CleanFundingRecord(string blobPath) => new()
     {
         Id = Guid.NewGuid(),

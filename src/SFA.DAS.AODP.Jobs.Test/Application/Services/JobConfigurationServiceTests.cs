@@ -242,6 +242,21 @@ public class JobConfigurationServiceTests
     }
 
     [Fact]
+    public async Task GetLastCompletedJobRunStartTimeAsync_QueriesCompletedRuns()
+    {
+        var start = new DateTime(2026, 12, 8, 10, 0, 0);
+        var repoMock = new Mock<IJobsRepository>();
+        repoMock.Setup(r => r.GetLastJobRunStartTimeAsync("FundedQualifications", "Completed")).ReturnsAsync(start);
+
+        var svc = new JobConfigurationService(repoMock.Object, Mock.Of<ISystemClockService>());
+
+        var result = await svc.GetLastCompletedJobRunStartTimeAsync("FundedQualifications");
+
+        Assert.Equal(start, result);
+        repoMock.Verify(r => r.GetLastJobRunStartTimeAsync("FundedQualifications", "Completed"), Times.Once);
+    }
+
+    [Fact]
     public async Task ReadPldnsImportConfiguration_NoJob_ReturnsDefaults()
     {
         // Arrange
