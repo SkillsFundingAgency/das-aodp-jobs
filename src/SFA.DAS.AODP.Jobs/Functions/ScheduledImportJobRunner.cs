@@ -127,7 +127,7 @@ namespace SFA.DAS.AODP.Jobs.Functions
                         }
                     }
                 }
-                
+
                 if (executeFundedmport)
                 {
                     var requestedJobRun = await _jobConfigurationService.GetLastJobRunAsync(JobNames.FundedQualifications.ToString());
@@ -136,13 +136,16 @@ namespace SFA.DAS.AODP.Jobs.Functions
                     {
                         _logger.LogInformation($"[{nameof(ScheduledImportJobRunner)}] -> Found requested Funded CSV import job run. Triggering job.");
 
-                        await _jobConfigurationService.UpdateJobRun(requestedJobRun.User, requestedJobRun.JobId, requestedJobRun.Id, requestedJobRun.RecordsProcessed ?? 0, JobStatus.RequestSent);
+                        if (!await _jobConfigurationService.UpdateJobRun(requestedJobRun.User, requestedJobRun.JobId, requestedJobRun.Id, requestedJobRun.RecordsProcessed ?? 0, JobStatus.RequestSent))
+                        {
+                            _logger.LogError("Failed to record RequestSent status for funded job run {JobRunId}", requestedJobRun.Id);
+                            return new StatusCodeResult(500);
+                        }
 
                         var success = await _schedulerClientService.ExecuteFunction(requestedJobRun, "approvedQualificationsImport", "api/approvedQualificationsImport");
                         if (!success)
                         {
-                            _logger.LogError($"[{nameof(ScheduledImportJobRunner)}] -> Call to approvedQualificationsImport failed");
-                            await _jobConfigurationService.UpdateJobRun(requestedJobRun.User, requestedJobRun.JobId, requestedJobRun.Id, requestedJobRun.RecordsProcessed ?? 0, JobStatus.Error);
+                            _logger.LogError($"[{nameof(ScheduledImportJobRunner)}] -> Call to approvedQualificationsImport failed. The funded import function is responsible for updating the job run status.");
                             return new BadRequestObjectResult("Call to approvedQualificationsImport failed");
                         }
                     }

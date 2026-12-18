@@ -6,6 +6,6 @@ namespace SFA.DAS.AODP.Infrastructure.Interfaces
     {
         Task<List<AwardingOrganisation>> GetAwardingOrganisationsAsync();
         Task<List<Qualification>> GetQualificationsAsync();
-        Task TruncateFundingTables();
+        Task<bool> TruncateFundingTables();
     }
 }

@@ -56,15 +56,17 @@ namespace SFA.DAS.AODP.Data.Repositories.Jobs
             return organisations;
         }
 
-        public async Task TruncateFundingTables()
+        public async Task<bool> TruncateFundingTables()
         {
             try
             {
                 await _context.Truncate_FundedQualifications();
+                return true;
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, $"Error while truncating Funding Tables: {ex.Message}");
+                _logger.LogError(ex, "Error while truncating Funding Tables");
+                return false;
             }
         }
     }

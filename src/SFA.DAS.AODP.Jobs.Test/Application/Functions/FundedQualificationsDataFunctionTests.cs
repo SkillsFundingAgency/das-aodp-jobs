@@ -2,7 +2,6 @@
 using SFA.DAS.AODP.Data.Entities.Files;
 using SFA.DAS.AODP.Functions;
 using SFA.DAS.AODP.Infrastructure.Interfaces;
-using SFA.DAS.AODP.Infrastructure.Services;
 using SFA.DAS.AODP.Jobs.Services.CSV;
 using SFA.DAS.AODP.Jobs.Test.Mocks;
 using SFA.DAS.AODP.Models.Qualification;
@@ -50,7 +49,7 @@ namespace SFA.DAS.AODP.Jobs.Test.Application.Functions
 
             _jobConfigurationService = new Mock<IJobConfigurationService>();
             _jobConfigurationService.Setup(s => s.ReadFundedJobConfiguration()).ReturnsAsync(_control);
-            _jobConfigurationService.Setup(s => s.UpdateJobRun(_jobRunControl.User, _jobRunControl.JobId, _jobRunControl.Id, It.IsAny<int>(), It.IsAny<JobStatus>())).Verifiable();
+            _jobConfigurationService.Setup(s => s.UpdateJobRun(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<int>(), It.IsAny<JobStatus>())).ReturnsAsync(true);
             _jobConfigurationService.Setup(s => s.GetLastJobRunAsync(JobNames.FundedQualifications.ToString())).ReturnsAsync(_jobRunControl);
             _fundedQualificationWriter = new Mock<IFundedQualificationWriter>();
             _qualificationsRepository = new Mock<IQualificationsRepository>();
@@ -119,7 +118,7 @@ namespace SFA.DAS.AODP.Jobs.Test.Application.Functions
                 .ReturnsAsync(fundedImport)
                 .ReturnsAsync(archivedImport);
 
-            _qualificationsRepository.Setup(s => s.TruncateFundingTables()).Returns(Task.CompletedTask);
+            _qualificationsRepository.Setup(s => s.TruncateFundingTables()).ReturnsAsync(true);
             _fundedQualificationWriter.Setup(s => s.WriteQualifications(fundedImport)).ReturnsAsync(true);
             _fundedQualificationWriter.Setup(s => s.WriteQualifications(archivedImport)).ReturnsAsync(true);
             _fundedQualificationWriter.Setup(s => s.SeedFundingData()).ReturnsAsync(true);
@@ -265,7 +264,7 @@ namespace SFA.DAS.AODP.Jobs.Test.Application.Functions
                     It.IsAny<ILogger>()))
                 .ReturnsAsync(fundedImport);
 
-            _qualificationsRepository.Setup(s => s.TruncateFundingTables()).Returns(Task.CompletedTask);
+            _qualificationsRepository.Setup(s => s.TruncateFundingTables()).ReturnsAsync(true);
             _fundedQualificationWriter.Setup(s => s.WriteQualifications(fundedImport)).ReturnsAsync(true);
 
             var httpRequestData = new MockHttpRequestData(_functionContext);
@@ -334,7 +333,7 @@ namespace SFA.DAS.AODP.Jobs.Test.Application.Functions
                 .ReturnsAsync(fundedImport)
                 .ReturnsAsync(new List<FundedQualificationDTO>());
 
-            _qualificationsRepository.Setup(s => s.TruncateFundingTables()).Returns(Task.CompletedTask);
+            _qualificationsRepository.Setup(s => s.TruncateFundingTables()).ReturnsAsync(true);
             _fundedQualificationWriter.Setup(s => s.WriteQualifications(fundedImport)).ReturnsAsync(true);
 
             var httpRequestData = new MockHttpRequestData(_functionContext);
@@ -452,6 +451,7 @@ namespace SFA.DAS.AODP.Jobs.Test.Application.Functions
                     It.IsAny<ILogger>()))
                 .ReturnsAsync(archivedImport);
 
+            _qualificationsRepository.Setup(s => s.TruncateFundingTables()).ReturnsAsync(true);
             _fundedQualificationWriter.Setup(s => s.WriteQualifications(archivedImport)).ReturnsAsync(true);
             _fundedQualificationWriter.Setup(s => s.SeedFundingData()).ReturnsAsync(true);
             _fileProcessingService
@@ -496,6 +496,7 @@ namespace SFA.DAS.AODP.Jobs.Test.Application.Functions
                     It.IsAny<ILogger>()))
                 .ReturnsAsync(fundedImport);
 
+            _qualificationsRepository.Setup(s => s.TruncateFundingTables()).ReturnsAsync(true);
             _fundedQualificationWriter.Setup(s => s.WriteQualifications(fundedImport)).ReturnsAsync(true);
             _fundedQualificationWriter.Setup(s => s.SeedFundingData()).ReturnsAsync(true);
             _fileProcessingService
@@ -573,7 +574,7 @@ namespace SFA.DAS.AODP.Jobs.Test.Application.Functions
             _jobConfigurationService
                 .Setup(s => s.UpdateJobRun(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<int>(), JobStatus.Completed))
                 .Callback(() => calls.Add("Completed"))
-                .Returns(Task.CompletedTask);
+                .ReturnsAsync(true);
             _fileProcessingService
                 .Setup(s => s.MoveFundedFilesToImportedAsync(It.IsAny<IReadOnlyCollection<FileRecord>>(), It.IsAny<CancellationToken>()))
                 .Callback(() => calls.Add("TidyUp"))
@@ -698,6 +699,49 @@ namespace SFA.DAS.AODP.Jobs.Test.Application.Functions
         }
 
         [Fact]
+        public async Task Run_ShouldFailWithoutChangingData_WhenRunningUpdateFails()
+        {
+            var approvedRecord = FundingRecord(FileCategory.ApprovedFunding, ApprovedBlobName);
+            var archivedRecord = FundingRecord(FileCategory.ArchivedFunding, ArchivedBlobName);
+            SetupSuccessfulImport(approvedRecord, archivedRecord);
+
+            _jobConfigurationService.Setup(s => s.UpdateJobRun(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Guid>(), 0, JobStatus.Running)).ReturnsAsync(false);
+
+            var response = await _function.Run(new MockHttpRequestData(_functionContext), "user");
+
+            var status = Assert.IsType<StatusCodeResult>(response);
+            Assert.Equal(500, status.StatusCode);
+
+            _jobConfigurationService.Verify(s => s.UpdateJobRun(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Guid>(), 0, JobStatus.Error), Times.Once);
+            _jobConfigurationService.Verify(s => s.UpdateJobRun(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<int>(), JobStatus.Completed), Times.Never);
+
+            VerifyNoDataChanged();
+            VerifyFilesNotMoved();
+        }
+
+        [Fact]
+        public async Task Run_ShouldNotMoveFilesOrMarkError_WhenCompletedUpdateFails()
+        {
+            var approvedRecord = FundingRecord(FileCategory.ApprovedFunding, ApprovedBlobName);
+            var archivedRecord = FundingRecord(FileCategory.ArchivedFunding, ArchivedBlobName);
+            SetupSuccessfulImport(approvedRecord, archivedRecord);
+
+            _jobConfigurationService.Setup(s => s.UpdateJobRun(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<int>(), JobStatus.Completed)).ReturnsAsync(false);
+
+            var response = await _function.Run(new MockHttpRequestData(_functionContext), "user");
+
+            var status = Assert.IsType<StatusCodeResult>(response);
+            Assert.Equal(500, status.StatusCode);
+
+            _fundedQualificationWriter.Verify(s => s.WriteQualifications(It.IsAny<List<FundedQualificationDTO>>()), Times.Exactly(2));
+            _fundedQualificationWriter.Verify(s => s.SeedFundingData(), Times.Once);
+            _jobConfigurationService.Verify(s => s.UpdateJobRun(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<int>(), JobStatus.Completed), Times.Once);
+            _jobConfigurationService.Verify(s => s.UpdateJobRun(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<int>(), JobStatus.Error), Times.Never);
+
+            VerifyFilesNotMoved();
+        }
+
+        [Fact]
         public async Task Run_ShouldFailAndNotMoveFiles_WhenSeedFundingDataReturnsFalse()
         {
             var approvedRecord = FundingRecord(FileCategory.ApprovedFunding, ApprovedBlobName);
@@ -714,6 +758,48 @@ namespace SFA.DAS.AODP.Jobs.Test.Application.Functions
             Assert.Equal(500, status.StatusCode);
             _jobConfigurationService.Verify(s => s.UpdateJobRun(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Guid>(), 0, JobStatus.Error), Times.Once);
             _jobConfigurationService.Verify(s => s.UpdateJobRun(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<int>(), JobStatus.Completed), Times.Never);
+            VerifyFilesNotMoved();
+        }
+
+        [Fact]
+        public async Task Run_ShouldFailAndNotMoveFiles_WhenTruncateFundingTablesReturnsFalse()
+        {
+            var approvedRecord = FundingRecord(FileCategory.ApprovedFunding, ApprovedBlobName);
+            var archivedRecord = FundingRecord(FileCategory.ArchivedFunding, ArchivedBlobName);
+            SetupSuccessfulImport(approvedRecord, archivedRecord);
+
+            _qualificationsRepository.Setup(s => s.TruncateFundingTables()).ReturnsAsync(false);
+
+            var response = await _function.Run(new MockHttpRequestData(_functionContext), "user");
+
+            var status = Assert.IsType<StatusCodeResult>(response);
+            Assert.Equal(500, status.StatusCode);
+
+            _qualificationsRepository.Verify(s => s.TruncateFundingTables(), Times.Once);
+            _fundedQualificationWriter.Verify(s => s.WriteQualifications(It.IsAny<List<FundedQualificationDTO>>()), Times.Never);
+            _fundedQualificationWriter.Verify(s => s.SeedFundingData(), Times.Never);
+            _jobConfigurationService.Verify(s => s.UpdateJobRun(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Guid>(), 0, JobStatus.Error), Times.Once);
+            _jobConfigurationService.Verify(s => s.UpdateJobRun(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<int>(), JobStatus.Completed), Times.Never);
+            VerifyFilesNotMoved();
+        }
+
+        [Fact]
+        public async Task Run_ShouldNotMoveFilesOrMarkError_WhenCompletedUpdateThrows()
+        {
+            var approvedRecord = FundingRecord(FileCategory.ApprovedFunding, ApprovedBlobName);
+            var archivedRecord = FundingRecord(FileCategory.ArchivedFunding, ArchivedBlobName);
+            SetupSuccessfulImport(approvedRecord, archivedRecord);
+
+            _jobConfigurationService.Setup(s => s.UpdateJobRun(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<int>(), JobStatus.Completed)).ThrowsAsync(new InvalidOperationException("Failed to record completion"));
+
+            var response = await _function.Run(new MockHttpRequestData(_functionContext), "user");
+
+            var status = Assert.IsType<StatusCodeResult>(response);
+            Assert.Equal(500, status.StatusCode);
+
+            _fundedQualificationWriter.Verify(s => s.SeedFundingData(), Times.Once);
+            _jobConfigurationService.Verify(s => s.UpdateJobRun(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<int>(), JobStatus.Error), Times.Never);
+
             VerifyFilesNotMoved();
         }
 
@@ -748,7 +834,7 @@ namespace SFA.DAS.AODP.Jobs.Test.Application.Functions
                 .ReturnsAsync(fundedImport)
                 .ReturnsAsync(archivedImport);
 
-            _qualificationsRepository.Setup(s => s.TruncateFundingTables()).Returns(Task.CompletedTask);
+            _qualificationsRepository.Setup(s => s.TruncateFundingTables()).ReturnsAsync(true);
             _fundedQualificationWriter.Setup(s => s.WriteQualifications(It.IsAny<List<FundedQualificationDTO>>())).ReturnsAsync(true);
             _fundedQualificationWriter.Setup(s => s.SeedFundingData()).ReturnsAsync(true);
         }

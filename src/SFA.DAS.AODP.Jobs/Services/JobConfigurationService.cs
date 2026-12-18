@@ -12,17 +12,23 @@
             _systemClockService = systemClockService;
         }
 
-        public async Task UpdateJobRun(string username, Guid jobId, Guid jobRunId, int totalRecords, JobStatus status)
+        public async Task<bool> UpdateJobRun(string username, Guid jobId, Guid jobRunId, int totalRecords, JobStatus status)
         {
+            if (jobRunId == Guid.Empty || jobId == Guid.Empty)
+            {
+                return false;
+            }
+
             var finishTime = _systemClockService.UtcNow;
-            if (jobRunId != Guid.Empty)
+
+            var jobRunUpdateOk = await _jobsRepository.UpdateJobRunAsync(jobRunId, username, finishTime, status.ToString(), totalRecords);
+
+            if (!jobRunUpdateOk)
             {
-                var jobRunUpdateOk = await _jobsRepository.UpdateJobRunAsync(jobRunId, username, finishTime, status.ToString(), totalRecords);
+                return false;
             }
-            if (jobId != Guid.Empty)
-            {
-                await _jobsRepository.UpdateJobAsync(jobId, finishTime, status.ToString());
-            }
+
+            return await _jobsRepository.UpdateJobAsync(jobId, finishTime, status.ToString());
         }
 
         public async Task<JobControl> ReadJobConfiguration(JobNames jobName) =>

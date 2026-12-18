@@ -78,7 +78,7 @@ public class ImportPldnsDataFunctionTests
         _jobConfigurationServiceMock.Setup(s => s.GetLastJobRunAsync(It.IsAny<string>())).ReturnsAsync(lastRun);
         _jobConfigurationServiceMock.Setup(s =>
             s.UpdateJobRun(It.IsAny<string>(), control.JobId, lastRun.Id, It.IsAny<int>(), JobStatus.Completed))
-            .Returns(Task.CompletedTask);
+            .ReturnsAsync(true);
 
         var req = new MockHttpRequestData(_functionContext);
 

@@ -7,7 +7,7 @@
         Task<PldnsImportControl> ReadPldnsImportConfiguration();
         Task<DefundingListImportControl> ReadDefundingListImportConfiguration();
         Task<JobControl> ReadJobConfiguration(JobNames jobName);
-        Task UpdateJobRun(string username, Guid jobId, Guid jobRunId, int totalRecords, JobStatus status);
+        Task<bool> UpdateJobRun(string username, Guid jobId, Guid jobRunId, int totalRecords, JobStatus status);
         Task<Guid> InsertJobRunAsync(Guid jobId, string userName, JobStatus status);
         Task<JobRunControl> GetLastJobRunAsync(string jobName);
 

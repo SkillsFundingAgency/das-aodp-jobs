@@ -48,18 +48,26 @@ namespace SFA.DAS.AODP.Functions
                 return new OkObjectResult($"[{nameof(FundedQualificationsDataFunction)}] -> Job currently running");
             }
 
+            var dataImported = false;
+
             try
             {
                 _logger.LogInformation($"[{nameof(FundedQualificationsDataFunction)}] -> Starting Job");
                 var lastJobRun = await _jobConfigurationService.GetLastJobRunAsync(JobNames.FundedQualifications.ToString());
+
                 if (lastJobRun.Id != Guid.Empty && lastJobRun.Status == JobStatus.RequestSent.ToString())
                 {
                     jobControl.JobRunId = lastJobRun.Id;
-                    await _jobConfigurationService.UpdateJobRun(username, jobControl.JobId, jobControl.JobRunId, 0, JobStatus.Running);
                 }
                 else
                 {
                     jobControl.JobRunId = await _jobConfigurationService.InsertJobRunAsync(jobControl.JobId, username, JobStatus.Running);
+                }
+
+                if (jobControl.JobRunId == Guid.Empty ||
+                    !await _jobConfigurationService.UpdateJobRun(username, jobControl.JobId, jobControl.JobRunId, 0, JobStatus.Running))
+                {
+                    return await FailRun(username, jobControl, "Failed to record job run as Running");
                 }
 
                 // 1. Pre-flight: get every enabled file and check it before anything is changed.
@@ -166,9 +174,13 @@ namespace SFA.DAS.AODP.Functions
                 var totalArchivedRecords = archivedQualifications?.Count ?? 0;
                 var totalProcessedRecords = totalRecords + totalArchivedRecords;
 
-                if (totalProcessedRecords > 0)
+                if (totalProcessedRecords > 0 &&
+                    !await _qualificationsRepository.TruncateFundingTables())
                 {
-                    await _qualificationsRepository.TruncateFundingTables();
+                    return await FailRun(
+                        username,
+                        jobControl,
+                        "Failed to truncate funding tables");
                 }
 
                 if (approvedQualifications != null &&
@@ -197,8 +209,14 @@ namespace SFA.DAS.AODP.Functions
                     }
                 }
 
+                dataImported = true;
+
                 // 4. Data imported: mark the run Completed. From here the pre-flight check refuses these files.
-                await _jobConfigurationService.UpdateJobRun(username, jobControl.JobId, jobControl.JobRunId, totalProcessedRecords, JobStatus.Completed);
+                if (!await _jobConfigurationService.UpdateJobRun(username, jobControl.JobId, jobControl.JobRunId, totalProcessedRecords, JobStatus.Completed))
+                {
+                    _logger.LogCritical("Funding data has been imported but completion could not be recorded for job run {JobRunId}. Manual intervention is required.", jobControl.JobRunId);
+                    return new StatusCodeResult(500);
+                }
 
                 // 5. Tidy up (one attempt): reset the records so the web check shows "No new file uploaded",
                 //    and move the files to imported/. A failure here is logged only — the import has succeeded
@@ -217,13 +235,23 @@ namespace SFA.DAS.AODP.Functions
             catch (ApiException ex)
             {
                 _logger.LogError(ex, $"[{nameof(FundedQualificationsDataFunction)}] -> Unexpected api exception occurred: {ex.Message}");
-                await _jobConfigurationService.UpdateJobRun(username, jobControl.JobId, jobControl.JobRunId, 0, JobStatus.Error);
+
+                if (!dataImported)
+                {
+                    await _jobConfigurationService.UpdateJobRun(username, jobControl.JobId, jobControl.JobRunId, 0, JobStatus.Error);
+                }
+
                 return new StatusCodeResult((int)ex.StatusCode);
             }
             catch (SystemException ex)
             {
                 _logger.LogError(ex, $"[{nameof(FundedQualificationsDataFunction)}] -> Unexpected system exception occurred: {ex.Message}");
-                await _jobConfigurationService.UpdateJobRun(username, jobControl.JobId, jobControl.JobRunId, 0, JobStatus.Error);
+
+                if (!dataImported)
+                {
+                    await _jobConfigurationService.UpdateJobRun(username, jobControl.JobId, jobControl.JobRunId, 0, JobStatus.Error);
+                }
+
                 return new StatusCodeResult(500);
             }
         }
@@ -231,8 +259,13 @@ namespace SFA.DAS.AODP.Functions
         // Mark the run as failed and stop. Used where a step reports failure by returning false.
         private async Task<IActionResult> FailRun(string username, FundedJobControl jobControl, string reason)
         {
-            _logger.LogError($"[{nameof(FundedQualificationsDataFunction)}] -> {reason}. Run marked as Error.");
-            await _jobConfigurationService.UpdateJobRun(username, jobControl.JobId, jobControl.JobRunId, 0, JobStatus.Error);
+            _logger.LogError($"[{nameof(FundedQualificationsDataFunction)}] -> {reason}");
+
+            if (!await _jobConfigurationService.UpdateJobRun(username, jobControl.JobId, jobControl.JobRunId, 0, JobStatus.Error))
+            {
+                _logger.LogError("Failed to record Error status for job run {JobRunId}. Manual intervention may be required.", jobControl.JobRunId);
+            }
+
             return new StatusCodeResult(500);
         }
     }

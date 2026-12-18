@@ -97,7 +97,7 @@ public class ScheduledImportJobRunnerTests
         _jobConfigurationService.Setup(s => s.ReadPldnsImportConfiguration()).ReturnsAsync(pldnsControl).Verifiable();
         _jobConfigurationService.Setup(s => s.GetLastJobRunAsync(JobNames.RegulatedQualifications.ToString())).ReturnsAsync(lastRegulatedJobRun).Verifiable();
         _jobConfigurationService.Setup(s => s.GetLastJobRunAsync(JobNames.FundedQualifications.ToString())).ReturnsAsync(lastFundedJobRun).Verifiable();        
-        _jobConfigurationService.Setup(s => s.UpdateJobRun(userName, regulatedJobControl.JobId, lastRegulatedJobRun.Id, 0, Common.Enum.JobStatus.RequestSent)).Verifiable();
+        _jobConfigurationService.Setup(s => s.UpdateJobRun(userName, regulatedJobControl.JobId, lastRegulatedJobRun.Id, 0, Common.Enum.JobStatus.RequestSent)).ReturnsAsync(true).Verifiable();
         _schedulerClientService.Setup(s => s.ExecuteFunction(It.Is<JobRunControl>(j => j.Id == lastRegulatedJobRun.Id), regulatedJobName, regulatedJobUrl)).ReturnsAsync(true).Verifiable();
         _jobConfigurationService.Setup(s => s.ReadDefundingListImportConfiguration()).ReturnsAsync(defundingListImportControl).Verifiable();
 
@@ -127,7 +127,7 @@ public class ScheduledImportJobRunnerTests
         _jobConfigurationService.Setup(s => s.ReadPldnsImportConfiguration()).ReturnsAsync(pldnsControl).Verifiable();
         _jobConfigurationService.Setup(s => s.GetLastJobRunAsync(JobNames.RegulatedQualifications.ToString())).ReturnsAsync(lastRegulatedJobRun).Verifiable();
         _jobConfigurationService.Setup(s => s.GetLastJobRunAsync(JobNames.FundedQualifications.ToString())).ReturnsAsync(lastFundedJobRun).Verifiable();
-        _jobConfigurationService.Setup(s => s.UpdateJobRun(userName, fundedJobControl.JobId, lastFundedJobRun.Id, 0, Common.Enum.JobStatus.RequestSent)).Verifiable();
+        _jobConfigurationService.Setup(s => s.UpdateJobRun(userName, fundedJobControl.JobId, lastFundedJobRun.Id, 0, Common.Enum.JobStatus.RequestSent)).ReturnsAsync(true).Verifiable();
         _jobConfigurationService.Setup(s => s.ReadDefundingListImportConfiguration()).ReturnsAsync(defundingListImportControl).Verifiable();
         _schedulerClientService.Setup(s => s.ExecuteFunction(It.Is<JobRunControl>(j => j.Id == lastFundedJobRun.Id), fundedJobName, fundedJobUrl)).ReturnsAsync(true).Verifiable();
 
@@ -138,6 +138,29 @@ public class ScheduledImportJobRunnerTests
         var okResult = Assert.IsType<OkObjectResult>(result);
         _jobConfigurationService.VerifyAll();
         _schedulerClientService.VerifyAll();
+    }
+
+    [Fact]
+    public async Task Run_ShouldNotExecuteFundedJob_WhenRequestSentUpdateFails()
+    {
+        var userName = "TestUser";
+        var fundedJobControl = new FundedJobControl { JobId = Guid.NewGuid(), JobEnabled = true, ImportFundedCsv = true, ImportArchivedCsv = true };
+        var lastFundedJobRun = new JobRunControl { Id = Guid.NewGuid(), JobId = fundedJobControl.JobId, Status = JobStatus.Requested.ToString(), User = userName };
+
+        _jobConfigurationService.Setup(s => s.ReadRegulatedJobConfiguration()).ReturnsAsync(new RegulatedJobControl { JobEnabled = false });
+        _jobConfigurationService.Setup(s => s.ReadPldnsImportConfiguration()).ReturnsAsync(new PldnsImportControl { JobEnabled = false });
+        _jobConfigurationService.Setup(s => s.ReadDefundingListImportConfiguration()).ReturnsAsync(new DefundingListImportControl { JobEnabled = false });
+        _jobConfigurationService.Setup(s => s.ReadFundedJobConfiguration()).ReturnsAsync(fundedJobControl);
+        _jobConfigurationService.Setup(s => s.GetLastJobRunAsync(JobNames.FundedQualifications.ToString())).ReturnsAsync(lastFundedJobRun);
+        _jobConfigurationService.Setup(s => s.UpdateJobRun(userName, fundedJobControl.JobId, lastFundedJobRun.Id, 0, JobStatus.RequestSent)).ReturnsAsync(false);
+
+        var result = await _function.Run(new TimerInfo());
+
+        var status = Assert.IsType<StatusCodeResult>(result);
+        Assert.Equal(500, status.StatusCode);
+
+        _jobConfigurationService.Verify(s => s.UpdateJobRun(userName, fundedJobControl.JobId, lastFundedJobRun.Id, 0, JobStatus.RequestSent), Times.Once);
+        _schedulerClientService.Verify(s => s.ExecuteFunction(It.IsAny<JobRunControl>(), fundedJobName, fundedJobUrl), Times.Never);
     }
 
     [Fact]
@@ -157,7 +180,7 @@ public class ScheduledImportJobRunnerTests
         _jobConfigurationService.Setup(s => s.ReadPldnsImportConfiguration()).ReturnsAsync(pldnsControl).Verifiable();
         _jobConfigurationService.Setup(s => s.GetLastJobRunAsync(JobNames.RegulatedQualifications.ToString())).ReturnsAsync(lastRegulatedJobRun).Verifiable();
         _jobConfigurationService.Setup(s => s.GetLastJobRunAsync(JobNames.FundedQualifications.ToString())).ReturnsAsync(lastFundedJobRun).Verifiable();
-        _jobConfigurationService.Setup(s => s.UpdateJobRun(userName, fundedJobControl.JobId, lastFundedJobRun.Id, 0, Common.Enum.JobStatus.RequestSent)).Verifiable();
+        _jobConfigurationService.Setup(s => s.UpdateJobRun(userName, fundedJobControl.JobId, lastFundedJobRun.Id, 0, Common.Enum.JobStatus.RequestSent)).ReturnsAsync(true).Verifiable();
         _jobConfigurationService.Setup(s => s.ReadDefundingListImportConfiguration()).ReturnsAsync(defundingListImportControl).Verifiable();
         _schedulerClientService.Setup(s => s.ExecuteFunction(It.Is<JobRunControl>(j => j.Id == lastFundedJobRun.Id), fundedJobName, fundedJobUrl)).ReturnsAsync(false).Verifiable();
 
@@ -168,6 +191,7 @@ public class ScheduledImportJobRunnerTests
         var okResult = Assert.IsType<BadRequestObjectResult>(result);
         _jobConfigurationService.VerifyAll();
         _schedulerClientService.VerifyAll();
+        _jobConfigurationService.Verify(s => s.UpdateJobRun(It.IsAny<string>(), fundedJobControl.JobId, lastFundedJobRun.Id, It.IsAny<int>(), JobStatus.Error), Times.Never);
     }
 
     [Fact]
@@ -190,7 +214,7 @@ public class ScheduledImportJobRunnerTests
         _jobConfigurationService.Setup(s => s.GetLastJobRunAsync(JobNames.RegulatedQualifications.ToString())).ReturnsAsync(lastRegulatedJobRun).Verifiable();
         _jobConfigurationService.Setup(s => s.GetLastJobRunAsync(JobNames.FundedQualifications.ToString())).ReturnsAsync(lastFundedJobRun).Verifiable();
         _jobConfigurationService.Setup(s => s.GetLastJobRunAsync(JobNames.Pldns.ToString())).ReturnsAsync(lastPldnsJobRun).Verifiable();
-        _jobConfigurationService.Setup(s => s.UpdateJobRun(userName, pldnsControl.JobId, lastPldnsJobRun.Id, 0, Common.Enum.JobStatus.RequestSent)).Verifiable();
+        _jobConfigurationService.Setup(s => s.UpdateJobRun(userName, pldnsControl.JobId, lastPldnsJobRun.Id, 0, Common.Enum.JobStatus.RequestSent)).ReturnsAsync(true).Verifiable();
         _schedulerClientService.Setup(s => s.ExecuteFunction(It.Is<JobRunControl>(j => j.Id == lastPldnsJobRun.Id), "importPldns", "api/importPldns")).ReturnsAsync(true).Verifiable();
         _jobConfigurationService.Setup(s => s.ReadDefundingListImportConfiguration()).ReturnsAsync(defundingListImportControl).Verifiable();
 
@@ -223,8 +247,8 @@ public class ScheduledImportJobRunnerTests
         _jobConfigurationService.Setup(s => s.GetLastJobRunAsync(JobNames.RegulatedQualifications.ToString())).ReturnsAsync(lastRegulatedJobRun).Verifiable();
         _jobConfigurationService.Setup(s => s.GetLastJobRunAsync(JobNames.FundedQualifications.ToString())).ReturnsAsync(lastFundedJobRun).Verifiable();
         _jobConfigurationService.Setup(s => s.GetLastJobRunAsync(JobNames.Pldns.ToString())).ReturnsAsync(lastPldnsJobRun).Verifiable();
-        _jobConfigurationService.Setup(s => s.UpdateJobRun(userName, pldnsControl.JobId, lastPldnsJobRun.Id, 0, Common.Enum.JobStatus.RequestSent)).Verifiable();
-        _jobConfigurationService.Setup(s => s.UpdateJobRun(userName, pldnsControl.JobId, lastPldnsJobRun.Id, 0, Common.Enum.JobStatus.Error)).Verifiable();
+        _jobConfigurationService.Setup(s => s.UpdateJobRun(userName, pldnsControl.JobId, lastPldnsJobRun.Id, 0, Common.Enum.JobStatus.RequestSent)).ReturnsAsync(true).Verifiable();
+        _jobConfigurationService.Setup(s => s.UpdateJobRun(userName, pldnsControl.JobId, lastPldnsJobRun.Id, 0, Common.Enum.JobStatus.Error)).ReturnsAsync(true).Verifiable();
         _schedulerClientService.Setup(s => s.ExecuteFunction(It.Is<JobRunControl>(j => j.Id == lastPldnsJobRun.Id), "importPldns", "api/importPldns")).ReturnsAsync(false).Verifiable();
         _jobConfigurationService.Setup(s => s.ReadDefundingListImportConfiguration()).ReturnsAsync(defundingListImportControl).Verifiable();
 
@@ -259,7 +283,7 @@ public class ScheduledImportJobRunnerTests
         _jobConfigurationService.Setup(s => s.GetLastJobRunAsync(JobNames.FundedQualifications.ToString())).ReturnsAsync(lastFundedJobRun).Verifiable();
         _jobConfigurationService.Setup(s => s.GetLastJobRunAsync(JobNames.Pldns.ToString())).ReturnsAsync(lastPldnsJobRun).Verifiable();
         _jobConfigurationService.Setup(s => s.GetLastJobRunAsync(JobNames.DefundingList.ToString())).ReturnsAsync(lastDefundingJobRun).Verifiable();
-        _jobConfigurationService.Setup(s => s.UpdateJobRun(userName, defundingListImportControl.JobId, lastDefundingJobRun.Id, 0, Common.Enum.JobStatus.RequestSent)).Verifiable();
+        _jobConfigurationService.Setup(s => s.UpdateJobRun(userName, defundingListImportControl.JobId, lastDefundingJobRun.Id, 0, Common.Enum.JobStatus.RequestSent)).ReturnsAsync(true).Verifiable();
         _schedulerClientService.Setup(s => s.ExecuteFunction(It.Is<JobRunControl>(j => j.Id == lastDefundingJobRun.Id), "importDefundingList", "api/importDefundingList")).ReturnsAsync(true).Verifiable();
         _jobConfigurationService.Setup(s => s.ReadDefundingListImportConfiguration()).ReturnsAsync(defundingListImportControl).Verifiable();
 
@@ -294,8 +318,8 @@ public class ScheduledImportJobRunnerTests
         _jobConfigurationService.Setup(s => s.GetLastJobRunAsync(JobNames.FundedQualifications.ToString())).ReturnsAsync(lastFundedJobRun).Verifiable();
         _jobConfigurationService.Setup(s => s.GetLastJobRunAsync(JobNames.Pldns.ToString())).ReturnsAsync(lastPldnsJobRun).Verifiable();
         _jobConfigurationService.Setup(s => s.GetLastJobRunAsync(JobNames.DefundingList.ToString())).ReturnsAsync(lastDefundingJobRun).Verifiable();
-        _jobConfigurationService.Setup(s => s.UpdateJobRun(userName, defundingListImportControl.JobId, lastDefundingJobRun.Id, 0, Common.Enum.JobStatus.RequestSent)).Verifiable();
-        _jobConfigurationService.Setup(s => s.UpdateJobRun(userName, defundingListImportControl.JobId, lastDefundingJobRun.Id, 0, Common.Enum.JobStatus.Error)).Verifiable();
+        _jobConfigurationService.Setup(s => s.UpdateJobRun(userName, defundingListImportControl.JobId, lastDefundingJobRun.Id, 0, Common.Enum.JobStatus.RequestSent)).ReturnsAsync(true).Verifiable();
+        _jobConfigurationService.Setup(s => s.UpdateJobRun(userName, defundingListImportControl.JobId, lastDefundingJobRun.Id, 0, Common.Enum.JobStatus.Error)).ReturnsAsync(true).Verifiable();
         _schedulerClientService.Setup(s => s.ExecuteFunction(It.Is<JobRunControl>(j => j.Id == lastDefundingJobRun.Id), "importDefundingList", "api/importDefundingList")).ReturnsAsync(false).Verifiable();
         _jobConfigurationService.Setup(s => s.ReadDefundingListImportConfiguration()).ReturnsAsync(defundingListImportControl).Verifiable();
 
