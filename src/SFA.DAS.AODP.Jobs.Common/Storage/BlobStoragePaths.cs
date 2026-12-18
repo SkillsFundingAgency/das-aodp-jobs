@@ -16,12 +16,12 @@
         // Folders inside files
         public const string FolderMessages = "messages";
 
+        // Folders inside funded-qualifications-import
+        public const string FolderFundingImported = "imported";
+
         // Funding import filenames
         public const string ApprovedFundingFileName = "approved.csv";
         public const string ArchivedFundingFileName = "archived.csv";
-
-        // Funding output folder 
-        public const string FundingOutputFolder = "funded-qualifications-output";
     }
 
 }

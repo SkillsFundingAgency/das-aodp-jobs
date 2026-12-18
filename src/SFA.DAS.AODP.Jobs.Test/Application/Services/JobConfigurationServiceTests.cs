@@ -58,9 +58,10 @@ public class JobConfigurationServiceTests
         var status = SFA.DAS.AODP.Common.Enum.JobStatus.Completed;
 
         // Act
-        await svc.UpdateJobRun(username, jobId, jobRunId, totalRecords, status);
+        var result = await svc.UpdateJobRun(username, jobId, jobRunId, totalRecords, status);
 
         // Assert
+        Assert.True(result);
         repoMock.Verify(r => r.UpdateJobRunAsync(jobRunId, username, now, status.ToString(), totalRecords), Times.Once);
         repoMock.Verify(r => r.UpdateJobAsync(jobId, now, status.ToString()), Times.Once);
     }
@@ -76,11 +77,41 @@ public class JobConfigurationServiceTests
         var svc = new JobConfigurationService(repoMock.Object, clockMock.Object);
 
         // Act
-        await svc.UpdateJobRun("u", Guid.Empty, Guid.Empty, 0, SFA.DAS.AODP.Common.Enum.JobStatus.Error);
+        var result = await svc.UpdateJobRun("u", Guid.Empty, Guid.Empty, 0, SFA.DAS.AODP.Common.Enum.JobStatus.Error);
 
         // Assert
+        Assert.False(result);
         repoMock.Verify(r => r.UpdateJobRunAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<DateTime>(), It.IsAny<string>(), It.IsAny<int>()), Times.Never);
         repoMock.Verify(r => r.UpdateJobAsync(It.IsAny<Guid>(), It.IsAny<DateTime>(), It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task UpdateJobRun_ReturnsFalse_WhenJobRunUpdateFails()
+    {
+        var repoMock = new Mock<IJobsRepository>();
+        var svc = new JobConfigurationService(repoMock.Object, Mock.Of<ISystemClockService>());
+
+        repoMock.Setup(r => r.UpdateJobRunAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<DateTime>(), It.IsAny<string>(), It.IsAny<int>())).ReturnsAsync(false);
+
+        var result = await svc.UpdateJobRun("tester", Guid.NewGuid(), Guid.NewGuid(), 42, JobStatus.Completed);
+
+        Assert.False(result);
+        repoMock.Verify(r => r.UpdateJobAsync(It.IsAny<Guid>(), It.IsAny<DateTime>(), It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task UpdateJobRun_ReturnsFalse_WhenJobUpdateFails()
+    {
+        var repoMock = new Mock<IJobsRepository>();
+        var svc = new JobConfigurationService(repoMock.Object, Mock.Of<ISystemClockService>());
+
+        repoMock.Setup(r => r.UpdateJobRunAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<DateTime>(), It.IsAny<string>(), It.IsAny<int>())).ReturnsAsync(true);
+        repoMock.Setup(r => r.UpdateJobAsync(It.IsAny<Guid>(), It.IsAny<DateTime>(), It.IsAny<string>())).ReturnsAsync(false);
+
+        var result = await svc.UpdateJobRun("tester", Guid.NewGuid(), Guid.NewGuid(), 42, JobStatus.Completed);
+
+        Assert.False(result);
+        repoMock.Verify(r => r.UpdateJobAsync(It.IsAny<Guid>(), It.IsAny<DateTime>(), It.IsAny<string>()), Times.Once);
     }
 
     [Fact]
@@ -239,6 +270,21 @@ public class JobConfigurationServiceTests
         Assert.Equal(jr.EndTime, result.EndTime);
         Assert.Equal("bob", result.User);
         Assert.Equal(7, result.RecordsProcessed);
+    }
+
+    [Fact]
+    public async Task GetLastCompletedJobRunStartTimeAsync_QueriesCompletedRuns()
+    {
+        var start = new DateTime(2026, 12, 8, 10, 0, 0);
+        var repoMock = new Mock<IJobsRepository>();
+        repoMock.Setup(r => r.GetLastJobRunStartTimeAsync("FundedQualifications", "Completed")).ReturnsAsync(start);
+
+        var svc = new JobConfigurationService(repoMock.Object, Mock.Of<ISystemClockService>());
+
+        var result = await svc.GetLastCompletedJobRunStartTimeAsync("FundedQualifications");
+
+        Assert.Equal(start, result);
+        repoMock.Verify(r => r.GetLastJobRunStartTimeAsync("FundedQualifications", "Completed"), Times.Once);
     }
 
     [Fact]

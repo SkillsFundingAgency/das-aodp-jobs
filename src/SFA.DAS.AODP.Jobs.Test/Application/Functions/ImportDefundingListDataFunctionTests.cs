@@ -84,7 +84,7 @@ public class ImportDefundingListDataFunctionTests
         _jobConfigurationServiceMock.Setup(s => s.GetLastJobRunAsync(It.IsAny<string>())).ReturnsAsync(lastJobRun);
         _jobConfigurationServiceMock.Setup(s =>
             s.UpdateJobRun("tester1", control.JobId, lastJobRun.Id, 0, It.IsAny<JobStatus>()))
-            .Returns(Task.CompletedTask);
+            .ReturnsAsync(true);
 
         var req = new MockHttpRequestData(_functionContext);
 
@@ -179,7 +179,7 @@ public class ImportDefundingListDataFunctionTests
 
         _jobConfigurationServiceMock.Setup(s =>
             s.UpdateJobRun(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<int>(), It.IsAny<JobStatus>()))
-            .Returns(Task.CompletedTask);
+            .ReturnsAsync(true);
 
         var req = new MockHttpRequestData(_functionContext);
 

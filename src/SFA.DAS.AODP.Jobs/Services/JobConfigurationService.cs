@@ -12,17 +12,23 @@
             _systemClockService = systemClockService;
         }
 
-        public async Task UpdateJobRun(string username, Guid jobId, Guid jobRunId, int totalRecords, JobStatus status)
+        public async Task<bool> UpdateJobRun(string username, Guid jobId, Guid jobRunId, int totalRecords, JobStatus status)
         {
+            if (jobRunId == Guid.Empty || jobId == Guid.Empty)
+            {
+                return false;
+            }
+
             var finishTime = _systemClockService.UtcNow;
-            if (jobRunId != Guid.Empty)
+
+            var jobRunUpdateOk = await _jobsRepository.UpdateJobRunAsync(jobRunId, username, finishTime, status.ToString(), totalRecords);
+
+            if (!jobRunUpdateOk)
             {
-                var jobRunUpdateOk = await _jobsRepository.UpdateJobRunAsync(jobRunId, username, finishTime, status.ToString(), totalRecords);
+                return false;
             }
-            if (jobId != Guid.Empty)
-            {
-                await _jobsRepository.UpdateJobAsync(jobId, finishTime, status.ToString());
-            }
+
+            return await _jobsRepository.UpdateJobAsync(jobId, finishTime, status.ToString());
         }
 
         public async Task<JobControl> ReadJobConfiguration(JobNames jobName) =>
@@ -52,7 +58,7 @@
                 var configEntries = await _jobsRepository.GetJobConfigurationsByIdAsync(jobControl.JobId);
                 var runApiImportValue = configEntries.FirstOrDefault(f => f.Name == nameof(JobConfiguration.ApiImport))?.Value ?? "false";
                 var processStagingDataValue = configEntries.FirstOrDefault(f => f.Name == nameof(JobConfiguration.ProcessStagingData))?.Value ?? "false";
-                
+
                 jobControl.RunApiImport = bool.Parse(runApiImportValue);
                 jobControl.ProcessStagingData = bool.Parse(processStagingDataValue);
             }
@@ -75,7 +81,7 @@
                 var configEntries = await _jobsRepository.GetJobConfigurationsByIdAsync(jobControl.JobId);
                 var importFundedCsvValue = configEntries.FirstOrDefault(f => f.Name == nameof(JobConfiguration.ImportFundedCsv))?.Value ?? "false";
                 var importArchivedCsvValue = configEntries.FirstOrDefault(f => f.Name == nameof(JobConfiguration.ImportArchivedCsv))?.Value ?? "false";
-                
+
                 jobControl.ImportFundedCsv = bool.Parse(importFundedCsvValue);
                 jobControl.ImportArchivedCsv = bool.Parse(importArchivedCsvValue);
             }
@@ -105,6 +111,9 @@
 
             return jobRunControl;
         }
+
+        public async Task<DateTime?> GetLastCompletedJobRunStartTimeAsync(string jobName) =>
+            await _jobsRepository.GetLastJobRunStartTimeAsync(jobName, JobStatus.Completed.ToString());
 
         public async Task<PldnsImportControl> ReadPldnsImportConfiguration()
         {

@@ -64,7 +64,7 @@ public class RegulatedQualificationsDataFunctionTests
         _jobConfigurationService.Setup(s => s.GetLastJobRunAsync(JobNames.RegulatedQualifications.ToString())).ReturnsAsync(_jobRunControl);
         _jobConfigurationService.Setup(s => s.ReadRegulatedJobConfiguration()).ReturnsAsync(jobControl).Verifiable();
         _jobConfigurationService.Setup(s => s.InsertJobRunAsync(jobControl.JobId, userName, JobStatus.Running)).ReturnsAsync(jobControl.JobRunId).Verifiable();
-        _jobConfigurationService.Setup(s => s.UpdateJobRun(userName, jobControl.JobId, jobControl.JobRunId, totalRecords, JobStatus.Completed)).Verifiable();
+        _jobConfigurationService.Setup(s => s.UpdateJobRun(userName, jobControl.JobId, jobControl.JobRunId, totalRecords, JobStatus.Completed)).ReturnsAsync(true).Verifiable();
 
         _ofqualImportServiceMock.Setup(s => s.ImportApiData(It.IsAny<HttpRequestData>()))
             .Returns(Task.FromResult(totalRecords));
@@ -113,7 +113,7 @@ public class RegulatedQualificationsDataFunctionTests
         _jobConfigurationService.Setup(s => s.GetLastJobRunAsync(JobNames.RegulatedQualifications.ToString())).ReturnsAsync(_jobRunControl);
         _jobConfigurationService.Setup(s => s.ReadRegulatedJobConfiguration()).ReturnsAsync(jobControl).Verifiable();
         _jobConfigurationService.Setup(s => s.InsertJobRunAsync(jobControl.JobId, userName, JobStatus.Running)).ReturnsAsync(jobControl.JobRunId).Verifiable();
-        _jobConfigurationService.Setup(s => s.UpdateJobRun(userName, jobControl.JobId, jobControl.JobRunId, totalRecords, JobStatus.Completed)).Verifiable();        
+        _jobConfigurationService.Setup(s => s.UpdateJobRun(userName, jobControl.JobId, jobControl.JobRunId, totalRecords, JobStatus.Completed)).ReturnsAsync(true).Verifiable();
 
         // Act
         var result = await _function.Run(httpRequestMock.Object, userName);
@@ -141,7 +141,7 @@ public class RegulatedQualificationsDataFunctionTests
             .Returns(Task.FromResult(totalRecords));
         _jobConfigurationService.Setup(s => s.ReadRegulatedJobConfiguration()).ReturnsAsync(jobControl).Verifiable();
         _jobConfigurationService.Setup(s => s.InsertJobRunAsync(jobControl.JobId, userName, JobStatus.Running)).ReturnsAsync(jobControl.JobRunId).Verifiable();
-        _jobConfigurationService.Setup(s => s.UpdateJobRun(userName, jobControl.JobId, jobControl.JobRunId, totalRecords, JobStatus.Completed)).Verifiable();       
+        _jobConfigurationService.Setup(s => s.UpdateJobRun(userName, jobControl.JobId, jobControl.JobRunId, totalRecords, JobStatus.Completed)).ReturnsAsync(true).Verifiable();       
 
         // Act
         var result = await _function.Run(httpRequestMock.Object, userName);
@@ -166,7 +166,7 @@ public class RegulatedQualificationsDataFunctionTests
         _jobConfigurationService.Setup(s => s.GetLastJobRunAsync(JobNames.RegulatedQualifications.ToString())).ReturnsAsync(_jobRunControl);
         _jobConfigurationService.Setup(s => s.ReadRegulatedJobConfiguration()).ReturnsAsync(jobControl).Verifiable();
         _jobConfigurationService.Setup(s => s.InsertJobRunAsync(jobControl.JobId, userName, JobStatus.Running)).ReturnsAsync(jobControl.JobRunId).Verifiable();
-        _jobConfigurationService.Setup(s => s.UpdateJobRun(userName, jobControl.JobId, jobControl.JobRunId, totalRecords, JobStatus.Completed)).Verifiable();
+        _jobConfigurationService.Setup(s => s.UpdateJobRun(userName, jobControl.JobId, jobControl.JobRunId, totalRecords, JobStatus.Completed)).ReturnsAsync(true).Verifiable();
         var requestMessage = new HttpRequestMessage(HttpMethod.Get, "https://test.com");
         var responseMessage = new HttpResponseMessage(HttpStatusCode.BadRequest)
         {
@@ -198,7 +198,7 @@ public class RegulatedQualificationsDataFunctionTests
         _jobConfigurationService.Setup(s => s.GetLastJobRunAsync(JobNames.RegulatedQualifications.ToString())).ReturnsAsync(_jobRunControl);
         _jobConfigurationService.Setup(s => s.ReadRegulatedJobConfiguration()).ReturnsAsync(jobControl).Verifiable();
         _jobConfigurationService.Setup(s => s.InsertJobRunAsync(jobControl.JobId, userName, JobStatus.Running)).ReturnsAsync(jobControl.JobRunId).Verifiable();
-        _jobConfigurationService.Setup(s => s.UpdateJobRun(userName, jobControl.JobId, jobControl.JobRunId, totalRecords, JobStatus.Completed)).Verifiable();
+        _jobConfigurationService.Setup(s => s.UpdateJobRun(userName, jobControl.JobId, jobControl.JobRunId, totalRecords, JobStatus.Completed)).ReturnsAsync(true).Verifiable();
         _ofqualImportServiceMock.Setup(s => s.ImportApiData(It.IsAny<HttpRequestData>()))
             .ThrowsAsync(new SystemException("System error"));
 

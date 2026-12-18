@@ -1,7 +1,7 @@
 ﻿using Azure.Messaging.EventGrid;
 using Azure.Storage.Blobs;
+using SFA.DAS.AODP.Common.Storage;
 using SFA.DAS.AODP.Data.Entities.Files;
-using SFA.DAS.AODP.Infrastructure.Services;
 using SFA.DAS.AODP.Jobs.Helpers;
 
 namespace SFA.DAS.AODP.Jobs.Functions;
@@ -68,6 +68,18 @@ public class DefenderScanResultFunction
 
         var containerName = uri.Segments[1].TrimEnd('/');
         var blobPath = string.Join("", uri.Segments.Skip(2));
+
+        // Funded import files are moved to imported/ after a successful import. They were
+        // already scanned on upload and have no FileRecord at the new path, so a scan event
+        // for them is expected and ignored — otherwise the missing-record path below would
+        // throw and Event Grid would retry, then dead-letter, the event.
+        if (IsImportedFundingFile(containerName, blobPath))
+        {
+            _logger.LogInformation(
+                "Ignoring scan event for imported funding file {Container}/{Path}.",
+                containerName, blobPath);
+            return;
+        }
 
         _logger.LogInformation("Processing blob: {Container}/{Path}", containerName, blobPath);
 
@@ -144,6 +156,10 @@ public class DefenderScanResultFunction
             data.ScanResultType
         );
     }
+
+    private static bool IsImportedFundingFile(string containerName, string blobPath) =>
+        string.Equals(containerName, BlobStoragePaths.ContainerFundingImport, StringComparison.OrdinalIgnoreCase) &&
+        blobPath.StartsWith(BlobStoragePaths.FolderFundingImported + "/", StringComparison.OrdinalIgnoreCase);
 
     private async Task<FileRecord?> GetRecordWithShortRetryAsync(string containerName, string blobPath)
     {

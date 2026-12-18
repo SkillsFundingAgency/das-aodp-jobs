@@ -142,41 +142,41 @@ public class ImportDefundingListDataFunction
         string? inScopeCol = ImportHelper.FindColumn(headerMap, "InScope", "In Scope");
         string? commentsCol = ImportHelper.FindColumn(headerMap, "Comments");
 
+        static string? ToNull(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;
+
         for (int i = startIndex; i < total; i++)
         {
             var row = localRows[i];
-            var rowIndex = row.RowIndex?.Value.ToString() ?? (i + 1).ToString();
 
-            var qNumber = ImportHelper.GetValue(worksheetPart, rowIndex, qCol, sharedStrings);
+            // Read this row's cells once, keyed by column letter (avoids scanning the whole sheet per cell)
+            var cellMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var cell in row.Elements<Cell>())
+            {
+                var col = ImportHelper.GetColumnName(cell.CellReference?.Value);
+                if (string.IsNullOrWhiteSpace(col) || cellMap.ContainsKey(col)) continue;
+                cellMap[col] = ImportHelper.GetCellText(cell, sharedStrings)?.Trim() ?? string.Empty;
+            }
+
+            string Get(string? col) =>
+                !string.IsNullOrWhiteSpace(col) && cellMap.TryGetValue(col, out var v) ? v : string.Empty;
+
+            var qNumber = Get(qCol);
             if (string.IsNullOrWhiteSpace(qNumber))
             {
                 continue;
             }
 
-            var title = ImportHelper.GetValue(worksheetPart, rowIndex, titleCol, sharedStrings);
-            var awardingOrg = ImportHelper.GetValue(worksheetPart, rowIndex, awardingCol, sharedStrings);
-            var glh = ImportHelper.GetValue(worksheetPart, rowIndex, glhCol, sharedStrings);
-            var ssa = ImportHelper.GetValue(worksheetPart, rowIndex, ssaCol, sharedStrings);
-            var route = ImportHelper.GetValue(worksheetPart, rowIndex, routeCol, sharedStrings);
-            var fundingOffer = ImportHelper.GetValue(worksheetPart, rowIndex, fundingCol, sharedStrings);
-            var inScopeStr = ImportHelper.GetValue(worksheetPart, rowIndex, inScopeCol, sharedStrings);
-            var comments = ImportHelper.GetValue(worksheetPart, rowIndex, commentsCol, sharedStrings);
-
-            var inScope = ParseInScope(inScopeStr);
-
-            static string? ToNull(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;
-
             var item = new DefundingList
             {
                 Qan = qNumber,
-                Title = ToNull(title),
-                AwardingOrganisation = ToNull(awardingOrg),
-                GuidedLearningHours = ToNull(glh),
-                SectorSubjectArea = ToNull(ssa),
-                RelevantRoute = ToNull(route),
-                FundingOffer = ToNull(fundingOffer),
-                InScope = inScope,
-                Comments = ToNull(comments),
+                Title = ToNull(Get(titleCol)),
+                AwardingOrganisation = ToNull(Get(awardingCol)),
+                GuidedLearningHours = ToNull(Get(glhCol)),
+                SectorSubjectArea = ToNull(Get(ssaCol)),
+                RelevantRoute = ToNull(Get(routeCol)),
+                FundingOffer = ToNull(Get(fundingCol)),
+                InScope = ParseInScope(Get(inScopeCol)),
+                Comments = ToNull(Get(commentsCol)),
                 ImportDate = DateTime.UtcNow
             };
             items.Add(item);
